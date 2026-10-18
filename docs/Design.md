@@ -29,7 +29,11 @@ Memory: the weights are around 5.7 MB as INT8. The largest activation is the MLP
 
 3. Software plan
 
-Quantization. INT8 weights and INT8 activations (W8A8), INT32 accumulators, symmetric weights, per-tensor activation scales to start with. Requantization uses the usual fixed-point multiplier plus shift, so no floating point at run time.
+Quantization. INT8 weights and INT8 activations (W8A8), INT32 accumulators,
+per-output-channel symmetric weight scales, and per-tensor asymmetric activation
+scales. The initial checkpoint selection is
+`facebook/deit-tiny-patch16-224` (non-distilled). Requantization uses the usual
+fixed-point multiplier plus shift, so no floating point is needed at run time.
 
 Non-linear ops without an FPU. Softmax, GELU and LayerNorm need integer versions. I plan to look at the integer-only approaches from I-ViT or similar and pick something simple. Accuracy only needs to be checked against my own reference, not retrained.
 
@@ -85,6 +89,7 @@ Xqmac8 C reference	host tests	done
 Xqmac8 in Spike	extension + test	done
 Xqmac8 in a tiny matrix kernel	3 x 8 by 8 x 4, compare with scalar B0/B1	done
 Profile a provisional projection-shaped kernel in Spike		done; shape not checkpoint-verified
+Select checkpoint and add real query-projection exporter		validated on synthetic bring-up inputs
 Full model in C (B0/B1)		[todo]
 Xqmac8 in a provisional projection kernel (X1)	Spike correctness and instruction profile	done; model checkpoint not verified
 Xrequant8 (X2)		[todo]
@@ -93,6 +98,14 @@ Xqmac8 in CV-Wally RTL + kernel run		[todo]
 Synthesis		[todo]
 Extension		[todo]
 Final report		[todo]
+
+The checkpoint-backed query-projection exporter has passed its host tests and
+one synthetic-input export. `scripts/export_deit_tiny_w8a8.py` exports layer 0's
+query projection using the selected checkpoint and quantization policy. It
+defaults to deterministic synthetic RGB inputs for a repeatable bring-up
+fixture; provide one or more `--image` paths for image-based calibration.
+This first fixture validates one real checkpoint operator only; it is not full
+inference or a model-accuracy evaluation.
 
 8. Risks
 Integer softmax/GELU/LayerNorm might eat the speedup from the matmuls (Amdahl).

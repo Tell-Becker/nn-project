@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Export a checkpoint-backed DeiT-Tiny query projection W8A8 fixture."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from deit_tiny_quantization import (
+    linear_int32_reference,
+    quantize_asymmetric_int8,
+    quantize_asymmetric_int8_with_params,
+    quantize_symmetric_weights_per_channel,
+    quantized_linear_to_float,
+)
+
+
+DEFAULT_CHECKPOINT = "facebook/deit-tiny-patch16-224"
+DEFAULT_OUTPUT = Path("build/deit_tiny_layer0_query_w8a8.npz")
+
+
+def json_safe(value):
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def load_images(image_paths, synthetic_count, seed):
+    from PIL import Image
+
+    images = []
+    for path in image_paths:
+        image_path = Path(path)
+        data = image_path.read_bytes()
+        with Image.open(image_path) as source:
+            image = source.convert("RGB")
+        images.append(
+            {
+                "image": image,
+                "source": str(image_path),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "synthetic": False,
+            }
+        )
+
+    if not image_paths:
+        for index in range(synthetic_count):
+            generator = np.random.default_rng(seed + index)
+            pixels = generator.integers(
+                0, 256, size=(224, 224, 3), dtype=np.uint8
+            )
+            images.append(
+                {
+                    "image": Image.fromarray(pixels),
+                    "source": f"synthetic-rgb-seed-{seed + index}",
+                    "sha256": hashlib.sha256(pixels.tobytes()).hexdigest(),
+                    "synthetic": True,
+                }
+            )
+    return images
+
+
+def capture_projection_inputs(model, processor, images, torch):
+    base_model = model.base_model
+    try:
+        projection = base_model.encoder.layer[0].attention.attention.query
+    except AttributeError as error:
+        raise RuntimeError(
+            "The selected checkpoint does not expose the expected DeiT/ViT "
+            "encoder query projection."
+        ) from error
+    captured_inputs = []
+    captured_outputs = []
+
+    def capture_input(_module, args):
+        captured_inputs.append(args[0].detach().cpu().numpy())
+
+    def capture_output(_module, _args, output):
+        captured_outputs.append(output.detach().cpu().numpy())
+
+    input_hook = projection.register_forward_pre_hook(capture_input)
+    output_hook = projection.register_forward_hook(capture_output)
+    try:
+        with torch.inference_mode():
+            for item in images:
+                model_inputs = processor(images=item["image"], return_tensors="pt")
+                model(**model_inputs)
+    finally:
+        input_hook.remove()
+        output_hook.remove()
+
+    if len(captured_inputs) != len(images) or len(captured_outputs) != len(images):
+        raise RuntimeError("failed to capture the selected projection for every image")
+    return projection, captured_inputs, captured_outputs
+
+
+def export_fixture(args):
+    try:
+        import torch
+        from transformers import AutoImageProcessor, AutoModelForImageClassification
+    except ImportError as error:
+        raise RuntimeError(
+            "Install scripts/requirements-model-export.txt to export a checkpoint."
+        ) from error
+
+    images = load_images(args.image, args.synthetic_images, args.seed)
+    model = AutoModelForImageClassification.from_pretrained(
+        args.checkpoint, revision=args.revision
+    )
+    model.eval()
+    resolved_revision = getattr(model.config, "_commit_hash", None)
+    if not resolved_revision:
+        raise RuntimeError(
+            "The model loader did not report a resolved revision; rerun with "
+            "--revision set to an immutable commit hash."
+        )
+    processor = AutoImageProcessor.from_pretrained(
+        args.checkpoint, revision=resolved_revision
+    )
+    projection, captured_inputs, captured_outputs = capture_projection_inputs(
+        model, processor, images, torch
+    )
+
+    calibration = np.concatenate(
+        [value.reshape(-1, value.shape[-1]) for value in captured_inputs], axis=0
+    ).astype(np.float32)
+    input_q, input_scale, input_zero_point = quantize_asymmetric_int8(calibration)
+    del input_q
+
+    weight = projection.weight.detach().cpu().numpy().astype(np.float32)
+    test_input = captured_inputs[0][0].astype(np.float32)
+    if weight.shape != (192, 192) or test_input.shape != (197, 192):
+        raise ValueError(
+            "checkpoint projection shape differs from the expected DeiT-Tiny "
+            f"query projection: input={test_input.shape}, weight={weight.shape}"
+        )
+
+    weight_q, weight_scales = quantize_symmetric_weights_per_channel(weight)
+    bias = (
+        projection.bias.detach().cpu().numpy().astype(np.float32)
+        if projection.bias is not None
+        else np.zeros(weight.shape[0], dtype=np.float32)
+    )
+    accumulator_scales = np.float32(input_scale) * weight_scales
+    bias_q_float = np.rint(
+        bias.astype(np.float64) / accumulator_scales.astype(np.float64)
+    )
+    limits = np.iinfo(np.int32)
+    if (
+        not np.isfinite(bias_q_float).all()
+        or np.any(bias_q_float < limits.min)
+        or np.any(bias_q_float > limits.max)
+    ):
+        raise OverflowError("quantized projection bias does not fit in signed INT32")
+    bias_q = bias_q_float.astype(np.int32)
+
+    test_input_q = quantize_asymmetric_int8_with_params(
+        test_input, input_scale, int(input_zero_point)
+    )
+    accumulators = linear_int32_reference(
+        test_input_q, weight_q, bias_q, input_zero_point
+    )
+    output_quantized = quantized_linear_to_float(
+        accumulators, input_scale, weight_scales
+    )
+    output_float = captured_outputs[0][0].astype(np.float32)
+    error = np.abs(output_quantized - output_float)
+
+    from transformers import __version__ as transformers_version
+
+    metadata = {
+        "checkpoint": args.checkpoint,
+        "checkpoint_revision": resolved_revision,
+        "model_type": model.config.model_type,
+        "operator": "deit.encoder.layer.0.attention.attention.query",
+        "operator_shape": {
+            "tokens": int(test_input.shape[0]),
+            "input_features": int(weight.shape[1]),
+            "output_features": int(weight.shape[0]),
+        },
+        "quantization": {
+            "weights": "symmetric INT8, per output channel, range [-127, 127]",
+            "activations": "asymmetric signed INT8, per tensor, range [-128, 127]",
+            "rounding": "nearest, ties to even (NumPy rint)",
+            "accumulator": "signed INT32; activation zero-point correction applied",
+            "bias": "quantized per output channel to input_scale * weight_scale",
+        },
+        "activation_calibration": {
+            "image_count": len(images),
+            "pixel_inputs_synthetic": all(item["synthetic"] for item in images),
+            "sources": [
+                {
+                    "source": item["source"],
+                    "sha256": item["sha256"],
+                    "synthetic": item["synthetic"],
+                }
+                for item in images
+            ],
+            "method": "min/max over captured layer-0 query inputs",
+        },
+        "preprocessing": json_safe(processor.to_dict()),
+        "input_scale": float(input_scale),
+        "input_zero_point": int(input_zero_point),
+        "maximum_absolute_output_error": float(error.max()),
+        "mean_absolute_output_error": float(error.mean()),
+        "reference": "Original checkpoint query projection on the first fixture input",
+        "runtime": {
+            "torch": torch.__version__,
+            "transformers": transformers_version,
+            "numpy": np.__version__,
+        },
+        "license_note": "Check the checkpoint model card before redistribution.",
+    }
+    metadata_json = json.dumps(metadata, indent=2, sort_keys=True) + "\n"
+
+    output_path = args.output
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        output_path,
+        input_q=test_input_q,
+        weight_q=weight_q,
+        bias_q=bias_q,
+        input_scale=np.asarray(input_scale, dtype=np.float32),
+        input_zero_point=np.asarray(input_zero_point, dtype=np.int32),
+        weight_scales=weight_scales,
+        accumulators=accumulators,
+        output_quantized=output_quantized,
+        output_float_reference=output_float,
+        metadata_json=np.asarray(metadata_json),
+    )
+    output_path.with_suffix(".json").write_text(metadata_json, encoding="utf-8")
+    print(
+        f"Exported {metadata['operator']} from {args.checkpoint}@{resolved_revision}\n"
+        f"Fixture: {output_path}\n"
+        f"Metadata: {output_path.with_suffix('.json')}\n"
+        f"Max absolute output error: {metadata['maximum_absolute_output_error']:.6g}"
+    )
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
+    parser.add_argument(
+        "--revision",
+        default="main",
+        help="Model revision; its resolved immutable commit is recorded in metadata.",
+    )
+    parser.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        help="Calibration/evaluation image; repeat to use multiple images.",
+    )
+    parser.add_argument(
+        "--synthetic-images",
+        type=int,
+        default=4,
+        help="Number of deterministic synthetic images when --image is omitted.",
+    )
+    parser.add_argument("--seed", type=int, default=20261017)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args()
+    if args.synthetic_images < 1:
+        parser.error("--synthetic-images must be positive")
+    if args.output.suffix.lower() != ".npz":
+        parser.error("--output must have an .npz extension")
+    return args
+
+
+if __name__ == "__main__":
+    export_fixture(parse_args())

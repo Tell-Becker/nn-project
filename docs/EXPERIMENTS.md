@@ -101,6 +101,56 @@ and output checking are excluded. The transposed weights are prepared before
 the function, as if that layout conversion were done offline.
 
 The tested shape is a provisional standard DeiT-Tiny projection shape only.
-No checkpoint was selected, and the values are generated test data. The next
-model-specific step is to confirm the exact tensor shape and data layout from
-the selected checkpoint before treating this profile as a real model layer.
+At the time these profiles were collected, no checkpoint had been selected and
+the values were generated test data. A checkpoint-backed query projection
+fixture is now the next model-specific step.
+
+## Checkpoint-backed W8A8 projection fixture
+
+The next planned model-specific step selects
+`facebook/deit-tiny-patch16-224` (non-distilled) and exports the first
+Transformer block's query projection. The exporter uses symmetric per-output
+channel INT8 weights, asymmetric per-tensor signed INT8 activations, and INT32
+accumulation with the activation zero-point correction applied.
+
+Install the optional host export dependencies and run from the repository root:
+
+```sh
+python3 -m pip install -r scripts/requirements-model-export.txt
+python3 scripts/test_deit_tiny_quantization.py
+python3 scripts/export_deit_tiny_w8a8.py \
+  --output build/deit_tiny_layer0_query_w8a8.npz
+```
+
+By default, four deterministic synthetic RGB images are passed through the
+checkpoint and used to calibrate the selected operator. To use supplied images
+instead, pass `--image path/to/image.jpg` once per image. The exporter records
+the resolved immutable checkpoint revision, preprocessing configuration,
+image hashes, quantization parameters, original float operator output, integer
+accumulators, dequantized output, and max/mean absolute error in the NPZ fixture
+and a JSON sidecar. Synthetic-image output is a numerical bring-up check only;
+it is not evidence of model accuracy. Check the checkpoint's model card and
+license before redistributing weights or derived artifacts.
+
+This fixture covers one actual checkpoint-backed linear operator. Full-model
+inference, representative-dataset calibration, fixed-point requantization
+parameters for bare-metal deployment, and a complete-block golden comparison
+remain future work.
+
+Validation run on 2026-10-18:
+
+- All 8 NumPy quantization/reference tests passed.
+- Export completed for checkpoint revision
+  `b3428f18dcc7b543470d07f14b4a4157815d1880`.
+- The captured query projection had shape `197 x 192` with weights
+  `192 x 192`; the NPZ arrays were checked for expected shapes and finite
+  output values.
+- Using four deterministic synthetic RGB calibration inputs, the first
+  fixture's quantized projection output had maximum absolute error `0.065237`
+  and mean absolute error `0.010757` versus the checkpoint's float projection.
+
+This run validates exporter execution and the operator reference on a synthetic
+bring-up fixture only. It does not establish representative-data calibration,
+classification accuracy, full-model correctness, or suitability of the chosen
+scales for bare-metal deployment. The generated NPZ and JSON files were kept
+outside the repository and are not part of the source commit.
