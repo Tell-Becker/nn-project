@@ -154,3 +154,18 @@ bring-up fixture only. It does not establish representative-data calibration,
 classification accuracy, full-model correctness, or suitability of the chosen
 scales for bare-metal deployment. The generated NPZ and JSON files were kept
 outside the repository and are not part of the source commit.
+
+## Checkpoint fixture fixed-point update
+
+The Python environment was created with `scripts/requirements-model-export.txt`,
+and all 9 NumPy quantization tests pass.
+
+The exporter resolved `facebook/deit-tiny-patch16-224` to immutable revision
+`b3428f18dcc7b543470d07f14b4a4157815d1880`. The layer-0 query projection fixture
+has shape `197 x 192` by `192 x 192`, uses four deterministic synthetic RGB
+calibration inputs, and records a maximum absolute output error of `0.065237`
+and mean absolute output error of `0.010757` versus the checkpoint operator.
+
+The generated NPZ fixture also contains per-output fixed-point requantization
+multipliers and shifts suitable for the `Xrequant8` contract. The fixture and
+JSON sidecar are intentionally ignored by Git under `build/`.

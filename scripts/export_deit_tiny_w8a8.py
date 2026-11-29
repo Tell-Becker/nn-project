@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from deit_tiny_quantization import (
+    fixed_point_multiplier,
     linear_int32_reference,
     quantize_asymmetric_int8,
     quantize_asymmetric_int8_with_params,
@@ -170,6 +171,14 @@ def export_fixture(args):
     accumulators = linear_int32_reference(
         test_input_q, weight_q, bias_q, input_zero_point
     )
+    requant_multipliers = []
+    requant_shifts = []
+    for scale in accumulator_scales:
+        multiplier, shift = fixed_point_multiplier(float(scale))
+        requant_multipliers.append(multiplier)
+        requant_shifts.append(shift)
+    requant_multipliers = np.asarray(requant_multipliers, dtype=np.int32)
+    requant_shifts = np.asarray(requant_shifts, dtype=np.uint8)
     output_quantized = quantized_linear_to_float(
         accumulators, input_scale, weight_scales
     )
@@ -194,6 +203,10 @@ def export_fixture(args):
             "rounding": "nearest, ties to even (NumPy rint)",
             "accumulator": "signed INT32; activation zero-point correction applied",
             "bias": "quantized per output channel to input_scale * weight_scale",
+            "requantization": (
+                "per-output-channel signed INT32 multiplier and 0..31 shift "
+                "for Xrequant8"
+            ),
         },
         "activation_calibration": {
             "image_count": len(images),
@@ -211,6 +224,12 @@ def export_fixture(args):
         "preprocessing": json_safe(processor.to_dict()),
         "input_scale": float(input_scale),
         "input_zero_point": int(input_zero_point),
+        "requantization_parameters": {
+            "per_output_channel": True,
+            "multipliers": requant_multipliers.tolist(),
+            "shifts": requant_shifts.astype(np.uint32).tolist(),
+            "zero_points": [0] * len(requant_multipliers),
+        },
         "maximum_absolute_output_error": float(error.max()),
         "mean_absolute_output_error": float(error.mean()),
         "reference": "Original checkpoint query projection on the first fixture input",
@@ -234,6 +253,8 @@ def export_fixture(args):
         input_zero_point=np.asarray(input_zero_point, dtype=np.int32),
         weight_scales=weight_scales,
         accumulators=accumulators,
+        requant_multipliers=requant_multipliers,
+        requant_shifts=requant_shifts,
         output_quantized=output_quantized,
         output_float_reference=output_float,
         metadata_json=np.asarray(metadata_json),

@@ -3,6 +3,8 @@ import unittest
 import numpy as np
 
 from deit_tiny_quantization import (
+    fixed_point_multiplier,
+    fixed_point_requantize,
     linear_int32_reference,
     quantize_asymmetric_int8,
     quantize_asymmetric_int8_with_params,
@@ -12,6 +14,17 @@ from deit_tiny_quantization import (
 
 
 class QuantizationTests(unittest.TestCase):
+    def test_fixed_point_requantization_rounding_and_saturation(self):
+        scale = 0.25
+        multiplier, shift = fixed_point_multiplier(scale)
+
+        self.assertGreaterEqual(multiplier, 1)
+        self.assertLessEqual(shift, 31)
+        self.assertEqual(fixed_point_requantize(10, scale, 0), 3)
+        self.assertEqual(fixed_point_requantize(-10, scale, 0), -3)
+        self.assertEqual(fixed_point_requantize(1000, scale, 127), 127)
+        self.assertEqual(fixed_point_requantize(-1000, scale, -128), -128)
+
     def test_asymmetric_activation_quantization_includes_zero(self):
         values = np.array([-2.0, -1.0, 0.0, 1.0, 3.0], dtype=np.float32)
         quantized, scale, zero_point = quantize_asymmetric_int8(values)

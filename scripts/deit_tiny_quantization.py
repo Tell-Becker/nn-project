@@ -126,3 +126,49 @@ def quantized_linear_to_float(accumulators, input_scale, weight_scales):
         * np.float32(input_scale)
         * weight_scales[np.newaxis, :]
     )
+
+
+def fixed_point_multiplier(scale):
+    """Convert a positive scale to round(scale * 2**shift) / 2**shift."""
+    scale = np.asarray(scale, dtype=np.float64)
+    if scale.ndim != 0:
+        raise ValueError("fixed-point scale must be scalar")
+    scale = float(scale)
+    if not np.isfinite(scale) or scale <= 0.0:
+        raise ValueError("fixed-point scale must be finite and positive")
+
+    limits = np.iinfo(np.int32)
+    for shift in range(31, -1, -1):
+        multiplier = int(np.rint(scale * (1 << shift)))
+        if limits.min <= multiplier <= limits.max:
+            break
+    else:
+        raise OverflowError("scale cannot be represented as a signed INT32 multiplier")
+
+    if multiplier == 0:
+        raise OverflowError("fixed-point multiplier underflows to zero")
+    return multiplier, shift
+
+
+def fixed_point_requantize(accumulator, scale, zero_point=0):
+    """Reference for Xrequant8 fixed-point rounding and saturation."""
+    if not isinstance(accumulator, (int, np.integer)):
+        raise ValueError("accumulator must be an integer")
+    if not -2**31 <= accumulator <= 2**31 - 1:
+        raise ValueError("accumulator must fit in signed INT32")
+    if not isinstance(zero_point, (int, np.integer)):
+        raise ValueError("zero point must be an integer")
+    if not -128 <= zero_point <= 127:
+        raise ValueError("zero point must fit in signed INT8")
+
+    multiplier, shift = fixed_point_multiplier(scale)
+    product = int(accumulator) * multiplier
+    if shift == 0:
+        rounded = product
+        return int(np.clip(rounded + int(zero_point), -128, 127))
+    if product >= 0:
+        rounded = (product + (1 << (shift - 1))) >> shift
+    else:
+        magnitude = abs(product)
+        rounded = -((magnitude + (1 << (shift - 1))) >> shift)
+    return int(np.clip(rounded + int(zero_point), -128, 127))

@@ -1,0 +1,9 @@
+.venv/
+build/
+__pycache__/
+*.pyc
+*.npz
+*.memfile
+*.o
+*.objdump
+*.log

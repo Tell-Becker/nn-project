@@ -48,6 +48,17 @@ python3 scripts/export_deit_tiny_w8a8.py \
   --output build/deit_tiny_layer0_query_w8a8.npz
 ```
 
+The export now also writes:
+
+- `requant_multipliers` as signed INT32 values, one per output channel
+- `requant_shifts` as values from 0 through 31
+- JSON metadata for both arrays and the resolved immutable checkpoint revision
+
+These parameters correspond to `Xrequant8`'s fixed-point scale. They are
+generated from the checkpoint-backed activation and per-channel weight scales.
+The default synthetic calibration run is a numerical bring-up fixture, not a
+representative accuracy result.
+
 ## Recorded instruction counts
 
 The following results are for the synthetic projection kernel only. It
