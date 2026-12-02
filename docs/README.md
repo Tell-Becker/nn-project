@@ -59,6 +59,24 @@ generated from the checkpoint-backed activation and per-channel weight scales.
 The default synthetic calibration run is a numerical bring-up fixture, not a
 representative accuracy result.
 
+## CV-Wally Xqmac8 test
+
+The Xqmac8 RTL integration and its Verilator functional test live in a
+separate CV-Wally checkout; it does not need to be copied into this repository.
+From that checkout, build and run the test with Wally's `bin` directory before
+the RISC-V toolchain on `PATH`:
+
+```sh
+export WALLY=/path/to/cvw RISCV=/path/to/riscv
+export PATH="$WALLY/bin:$RISCV/bin:$PATH"
+make -C examples/C/xqmac8
+wsim rv64gc --elf "$WALLY/examples/C/xqmac8/xqmac8" --sim verilator
+```
+
+The passing test covers directed, randomized, chained, ALU-dependency, and
+load-dependency cases. It is not yet a projection-kernel or cycle benchmark;
+those remain separate hardware milestones.
+
 ## Recorded instruction counts
 
 The following results are for the synthetic projection kernel only. It

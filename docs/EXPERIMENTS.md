@@ -169,3 +169,32 @@ and mean absolute output error of `0.010757` versus the checkpoint operator.
 The generated NPZ fixture also contains per-output fixed-point requantization
 multipliers and shifts suitable for the `Xrequant8` contract. The fixture and
 JSON sidecar are intentionally ignored by Git under `build/`.
+
+## Xqmac8 in CV-Wally
+
+Implemented Xqmac8 in the separate CV-Wally checkout at `/home/lwtb0/cvw`.
+The instruction uses custom-0 opcode `0x0b`, `funct3=0`, and `funct7=0`, and is
+enabled for RV64. It adds the signed dot product of eight packed INT8 lanes to
+the old `rd` value. The RTL includes the accumulator read port and forwarding
+and hazard handling required because `rd` is both an input and the destination.
+
+The Wally C test covers 4 directed, 512 randomized, and 16 chained cases, plus
+accumulator dependencies from an ALU instruction and a load. The Verilator
+simulation reported:
+
+```text
+Xqmac8 passed: 4 directed, 512 randomized, and 16 chained cases
+```
+
+Validation commands, run from the Wally checkout with Wally's `bin` directory
+before the RISC-V toolchain on `PATH`:
+
+```sh
+make -C examples/C/xqmac8
+wsim rv64gc --elf /home/lwtb0/cvw/examples/C/xqmac8/xqmac8 --sim verilator
+```
+
+The full Verilator design rebuilt successfully after the final RTL refinement,
+and the functional test passed. This validates instruction execution and
+pipeline dependencies only; a DeiT-shaped kernel, cycle counts, synthesis
+area, and timing remain unmeasured.

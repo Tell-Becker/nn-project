@@ -94,7 +94,8 @@ Full model in C (B0/B1)		[todo]
 Xqmac8 in a provisional projection kernel (X1)	Spike correctness and instruction profile	done; model checkpoint not verified
 Xrequant8 (X2)		[todo]
 Midterm report		[date]
-Xqmac8 in CV-Wally RTL + kernel run		[todo]
+Xqmac8 in CV-Wally RTL functional test		done
+Xqmac8 in projection kernel + cycle measurement		[todo]
 Synthesis		[todo]
 Extension		[todo]
 Final report		[todo]
