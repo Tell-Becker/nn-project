@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "custom_isa.h"
+#include "custom_isa_ref.h"
 
 #if !defined(__riscv)
 #error "This test must be built for RISC-V and run with Spike."
@@ -38,6 +39,50 @@ static uint64_t independent_reference(uint64_t accumulator,
         dot_product += (int64_t)left[lane] * (int64_t)right[lane];
     }
     return accumulator + (uint64_t)dot_product;
+}
+
+static int8_t independent_requantize(int32_t accumulator, int32_t multiplier,
+                                     uint8_t shift, int8_t zero_point)
+{
+    int64_t product = (int64_t)accumulator * multiplier;
+    int64_t rounded;
+
+    if (shift == 0) {
+        rounded = product;
+    } else {
+        int64_t magnitude = product < 0 ? -product : product;
+        int64_t divisor = INT64_C(1) << shift;
+        int64_t rounded_magnitude =
+            (magnitude + divisor / 2) / divisor;
+        rounded = product < 0 ? -rounded_magnitude : rounded_magnitude;
+    }
+
+    rounded += zero_point;
+    if (rounded < -128) {
+        rounded = -128;
+    } else if (rounded > 127) {
+        rounded = 127;
+    }
+    return (int8_t)rounded;
+}
+
+static int check_requant_case(const char *name, int32_t accumulator,
+                              int32_t multiplier, uint8_t shift,
+                              int8_t zero_point)
+{
+    uint64_t packed =
+        xrequant8_pack_parameters(multiplier, shift, zero_point);
+    int8_t expected = independent_requantize(accumulator, multiplier,
+                                             shift, zero_point);
+    int64_t actual = xrequant8_execute(accumulator, packed);
+    int64_t expected_sign_extended = expected;
+
+    if (actual != expected_sign_extended) {
+        printf("%s failed: expected %lld, got %lld\n\r",
+               name, (long long)expected_sign_extended, (long long)actual);
+        return 1;
+    }
+    return 0;
 }
 
 static int check_case(const char *name, uint64_t accumulator,
@@ -89,11 +134,40 @@ int main(void)
         failures += check_case("randomized", accumulator, left, right);
     }
 
+    failures += check_requant_case("Xrequant8 positive half", 1, 1, 1, 0);
+    failures += check_requant_case("Xrequant8 negative half", -1, 1, 1, 0);
+    failures += check_requant_case("Xrequant8 shift zero", -3, 2, 0, 0);
+    failures += check_requant_case("Xrequant8 zero point", 3, 1, 1, -1);
+    failures += check_requant_case("Xrequant8 upper saturation", 100, 2, 0, 0);
+    failures += check_requant_case("Xrequant8 lower saturation", -100, 2, 0, 0);
+    failures += check_requant_case("Xrequant8 upper zero-point saturation",
+                                   120, 1, 0, 10);
+    failures += check_requant_case("Xrequant8 lower zero-point saturation",
+                                   -120, 1, 0, -10);
+    failures += check_requant_case("Xrequant8 positive boundary",
+                                   INT32_MAX, 1, 31, 0);
+    failures += check_requant_case("Xrequant8 negative boundary",
+                                   INT32_MIN, 1, 31, 0);
+
+    for (unsigned test = 0; test < 512; test++) {
+        int32_t accumulator = xrequant8_signed_int32(next_random());
+        int32_t multiplier = xrequant8_signed_int32(next_random());
+        uint8_t shift = (uint8_t)(next_random() % 32U);
+        uint8_t zero_point_byte = (uint8_t)next_random();
+        int8_t zero_point = (int8_t)(zero_point_byte < 128U
+                                         ? (int32_t)zero_point_byte
+                                         : (int32_t)zero_point_byte - 256);
+        failures += check_requant_case("Xrequant8 randomized",
+                                       accumulator, multiplier,
+                                       shift, zero_point);
+    }
+
     if (failures != 0) {
-        printf("Xqmac8 Spike test failed: %d case(s)\n\r", failures);
+        printf("Custom ISA Spike test failed: %d case(s)\n\r", failures);
         return 1;
     }
 
-    printf("Xqmac8 passed in Spike: 4 directed + 512 randomized cases\n\r");
+    printf("Custom ISA Spike tests passed: Xqmac8 4 directed + 512 random; "
+           "Xrequant8 10 directed + 512 random\n\r");
     return 0;
 }

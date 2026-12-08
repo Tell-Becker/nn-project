@@ -172,7 +172,10 @@ JSON sidecar are intentionally ignored by Git under `build/`.
 
 ## Xqmac8 in CV-Wally
 
-Implemented Xqmac8 in the separate CV-Wally checkout at `/home/lwtb0/cvw`.
+Implemented Xqmac8 in a separate CV-Wally checkout. The current working
+checkout is `/mnt/c/Users/lwtb0/Documents/cvw` (Windows:
+`C:\Users\lwtb0\Documents\cvw`); an earlier verification was performed in
+`/home/lwtb0/cvw`.
 The instruction uses custom-0 opcode `0x0b`, `funct3=0`, and `funct7=0`, and is
 enabled for RV64. It adds the signed dot product of eight packed INT8 lanes to
 the old `rd` value. The RTL includes the accumulator read port and forwarding
@@ -190,11 +193,71 @@ Validation commands, run from the Wally checkout with Wally's `bin` directory
 before the RISC-V toolchain on `PATH`:
 
 ```sh
+export WALLY=/mnt/c/Users/lwtb0/Documents/cvw RISCV=/home/lwtb0/riscv
+export PATH="$WALLY/bin:$RISCV/bin:$PATH"
 make -C examples/C/xqmac8
-wsim rv64gc --elf /home/lwtb0/cvw/examples/C/xqmac8/xqmac8 --sim verilator
+wsim rv64gc --elf "$WALLY/examples/C/xqmac8/xqmac8" --sim verilator
 ```
 
 The full Verilator design rebuilt successfully after the final RTL refinement,
 and the functional test passed. This validates instruction execution and
 pipeline dependencies only; a DeiT-shaped kernel, cycle counts, synthesis
 area, and timing remain unmeasured.
+
+## Xqmac8 projection slice and cycle measurement
+
+Added `examples/C/xqmac8/projection_cycles.c` to the CV-Wally checkout. It
+runs a deterministic synthetic 16-token slice of a DeiT-Tiny-shaped projection
+(192 input and 192 output features) using both scalar INT8 MACs and Xqmac8.
+Data preparation is outside the timed regions. The program compares every
+output between the two kernels and reads `mcycle` around each kernel.
+
+Build and run from the Wally checkout:
+
+```sh
+export WALLY=/mnt/c/Users/lwtb0/Documents/cvw RISCV=/home/lwtb0/riscv
+export PATH="$WALLY/bin:$RISCV/bin:$PATH"
+make -C examples/C/xqmac8 projection-cycles
+wsim rv64gc --elf "$WALLY/examples/C/xqmac8/projection_cycles" --sim verilator
+```
+
+Validation on 2026-12-07:
+
+```text
+Projection slice passed: 16 x 192 by 192 x 192; 589824 MACs; checksum -2561507
+Cycle counts: scalar=5437527 Xqmac8=642929
+```
+
+For this synthetic slice, Xqmac8 used about 8.46 times fewer cycles than the
+scalar kernel. This is a CV-Wally Verilator cycle-count result for the measured
+kernel only—not a full 197-token projection, model inference, hardware timing,
+or area result. CV-Wally support for Xrequant8 remains planned; its selected
+software/Spike contract is described below.
+
+## Xrequant8 software and Spike contract
+
+Defined Xrequant8 as an RV64 custom-0 R-type instruction with opcode `0x0b`,
+`funct3=0`, and `funct7=1`. `rs1` is a signed INT32 accumulator. `rs2` packs a
+signed INT32 multiplier in bits 31:0, shift 0..31 in bits 36:32, and signed
+INT8 output zero point in bits 44:37; bits 63:45 are reserved zero. The
+instruction multiplies the accumulator by the multiplier, rounds the signed
+product divided by `2^shift` to nearest with ties away from zero, adds the zero
+point, clamps to [-128, 127], and sign-extends the result to XLEN.
+
+The shared C reference implements the contract, and the Spike extension
+executes and disassembles Xrequant8. The host test passed 10 directed and 1000
+random cases; Spike passed 10 directed and 512 random cases, including rounding
+ties, shift boundaries, zero-point adjustment, saturation, and signed result
+extension. Xqmac8 regression tests passed in the same runs.
+
+Run the tests from the project root:
+
+```sh
+make -C src/test_mac xrequant8-host-test
+bash scripts/build_spike_xqmac8.sh
+make -C src/test_mac xrequant8-spike-test
+```
+
+The instruction semantics and encoding are now selected for this project;
+CV-Wally RTL implementation, checkpoint-kernel integration, and cycle
+comparison remain to be done.

@@ -13,6 +13,9 @@ DeiT-Tiny-shaped workload on a bare-metal RV64IMC processor.
   bare-metal inference.
 - **Custom instruction:** `spike/xqmac8.cc` implements Xqmac8 in Spike. The
   instruction adds eight signed INT8 products to a 64-bit accumulator.
+- **Requantization instruction:** the same Spike extension implements
+  Xrequant8's fixed-point rounding, zero-point addition, and signed INT8
+  saturation. CV-Wally RTL support is not implemented yet.
 - **Verification:** Host reference, Spike instruction, matrix, and projection
   tests are in `src/test_mac/`.
 - **Benchmark:** `scripts/profile_projection.py` profiles the projection
@@ -29,6 +32,8 @@ the RISC-V bare-metal toolchain, Spike, and Python 3 installed:
 make -C src/test_mac xqmac8-host-test
 bash scripts/build_spike_xqmac8.sh
 make -C src/test_mac xqmac8-spike-test
+make -C src/test_mac xrequant8-host-test
+make -C src/test_mac xrequant8-spike-test
 make -C src/test_mac xqmac8-matrix-test
 make -C src/test_mac projection-test
 make -C src/test_mac profile-projection
@@ -74,8 +79,18 @@ wsim rv64gc --elf "$WALLY/examples/C/xqmac8/xqmac8" --sim verilator
 ```
 
 The passing test covers directed, randomized, chained, ALU-dependency, and
-load-dependency cases. It is not yet a projection-kernel or cycle benchmark;
-those remain separate hardware milestones.
+load-dependency cases. A separate `projection-cycles` target runs a synthetic
+16-token projection slice with both scalar and Xqmac8 kernels, checks all
+outputs, and reports `mcycle` counts:
+
+```sh
+make -C examples/C/xqmac8 projection-cycles
+wsim rv64gc --elf "$WALLY/examples/C/xqmac8/projection_cycles" --sim verilator
+```
+
+The measured slice used 5,437,527 scalar cycles and 642,929 Xqmac8 cycles
+(about 8.46x fewer). This is not a full 197-token projection, model inference,
+or physical hardware result.
 
 ## Recorded instruction counts
 
@@ -91,5 +106,6 @@ included.
 | X1 (`-O2` with Xqmac8) | 5,712,813 | 907,776 |
 
 X1 used about 8.95 times fewer instructions than B1 for this kernel. This is
-not a cycle-speedup or full-model performance result. The inputs are synthetic,
-and no CV-Wally hardware measurements have been recorded.
+not a cycle-speedup or full-model performance result. The inputs are synthetic.
+The CV-Wally projection-slice cycle result is reported separately in
+`docs/EXPERIMENTS.md`.

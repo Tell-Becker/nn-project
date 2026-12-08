@@ -62,6 +62,17 @@ Things I have decided:
 64-bit accumulator, even though the network only needs 32 bits. It keeps the semantics simple and the register is 64 bits anyway.
 No saturation inside the instruction. The INT8 products summed over 768 elements cannot get near overflow in 32 bits.
 
+Xrequant8
+
+`rd = saturate_int8(round_away_from_zero(acc * multiplier / 2^shift) + zero_point)`.
+The result is sign-extended to XLEN. `rs1` supplies the signed INT32 accumulator.
+`rs2` packs the signed INT32 multiplier in bits 31:0, the shift (0..31) in bits
+36:32, and signed INT8 zero point in bits 44:37; bits 63:45 are reserved zero.
+
+Encoding: R-type in custom-0 (opcode 0x0b), funct3 = 0, funct7 = 1. This is the
+software/Spike contract; CV-Wally RTL implementation and kernel integration are
+still pending.
+
 5. Evaluation
 
 ISA level (Spike): total instructions, instruction mix, MACs per instruction, loads/stores per MAC, code size, how often the custom instructions are used. Done for B0, B1, X1, X2.
@@ -92,10 +103,12 @@ Profile a provisional projection-shaped kernel in Spike		done; shape not checkpo
 Select checkpoint and add real query-projection exporter		validated on synthetic bring-up inputs
 Full model in C (B0/B1)		[todo]
 Xqmac8 in a provisional projection kernel (X1)	Spike correctness and instruction profile	done; model checkpoint not verified
-Xrequant8 (X2)		[todo]
+Xrequant8 software reference + Spike tests		done
+Xrequant8 in CV-Wally RTL + kernel integration		[todo]
 Midterm report		[date]
 Xqmac8 in CV-Wally RTL functional test		done
-Xqmac8 in projection kernel + cycle measurement		[todo]
+Xqmac8 in 16-token projection slice + cycle measurement		done; synthetic
+Full 197-token projection in CV-Wally		[todo]
 Synthesis		[todo]
 Extension		[todo]
 Final report		[todo]

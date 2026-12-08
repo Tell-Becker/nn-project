@@ -9,6 +9,8 @@ namespace {
 
 constexpr insn_bits_t xqmac8_match = 0x0b;
 constexpr insn_bits_t xqmac8_mask = 0xfe00707f;
+constexpr insn_bits_t xrequant8_match = 0x0200000b;
+constexpr insn_bits_t xrequant8_mask = 0xfe00707f;
 
 static reg_t execute_xqmac8(processor_t *processor, insn_t insn, reg_t pc)
 {
@@ -20,6 +22,20 @@ static reg_t execute_xqmac8(processor_t *processor, insn_t insn, reg_t pc)
 
     state->XPR.write(insn.rd(),
                      xqmac8_reference(accumulator, packed_left, packed_right));
+    return pc + 4;
+}
+
+static reg_t execute_xrequant8(processor_t *processor, insn_t insn, reg_t pc)
+{
+    require(processor->get_xlen() == 64);
+    state_t *state = processor->get_state();
+    int32_t accumulator =
+        xrequant8_signed_int32((uint32_t)state->XPR[insn.rs1()]);
+    uint64_t packed_parameters = state->XPR[insn.rs2()];
+    int8_t result =
+        xrequant8_reference_packed(accumulator, packed_parameters);
+
+    state->XPR.write(insn.rd(), (reg_t)(int64_t)result);
     return pc + 4;
 }
 
@@ -54,13 +70,20 @@ public:
         return {{xqmac8_match, xqmac8_mask,
                  execute_xqmac8, execute_xqmac8, execute_xqmac8,
                  execute_xqmac8, execute_xqmac8, execute_xqmac8,
-                 execute_xqmac8, execute_xqmac8}};
+                 execute_xqmac8, execute_xqmac8},
+                {xrequant8_match, xrequant8_mask,
+                 execute_xrequant8, execute_xrequant8, execute_xrequant8,
+                 execute_xrequant8, execute_xrequant8, execute_xrequant8,
+                 execute_xrequant8, execute_xrequant8}};
     }
 
     std::vector<disasm_insn_t *>
     get_disasms(const processor_t *) override
     {
         return {new disasm_insn_t("xqmac8", xqmac8_match, xqmac8_mask,
+                                  {&rd_arg, &rs1_arg, &rs2_arg}),
+                new disasm_insn_t("xrequant8", xrequant8_match,
+                                  xrequant8_mask,
                                   {&rd_arg, &rs1_arg, &rs2_arg})};
     }
 };

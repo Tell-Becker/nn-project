@@ -12,15 +12,16 @@ CFLAGS_B0 ?= $(COMMON_CFLAGS) -O0
 CFLAGS_B1 ?= $(COMMON_CFLAGS) -O2
 SOURCES = $(TARGET).c ../common/crt.S ../common/syscalls.c
 
-.PHONY: all xqmac8-host-test xqmac8-spike-test xqmac8-matrix-test \
+.PHONY: all xqmac8-host-test xqmac8-spike-test \
+	xrequant8-host-test xrequant8-spike-test xqmac8-matrix-test \
 	projection-benchmark projection-test profile-projection clean
 
 all: $(TARGET) $(TARGET)_B1 $(TARGET).objdump $(TARGET)_B1.objdump
 
-xqmac8-host-test: custom_isa_ref_test
+xqmac8-host-test xrequant8-host-test: custom_isa_ref_test
 	./custom_isa_ref_test
 
-xqmac8-spike-test: custom_isa_spike_test
+xqmac8-spike-test xrequant8-spike-test: custom_isa_spike_test
 	LD_LIBRARY_PATH="$(SPIKE_LIBDIR):$${LD_LIBRARY_PATH:-}" \
 		$(SPIKE) --isa=rv64imc_zicsr --extension=xqmac $<
 
@@ -86,12 +87,12 @@ matrix_xqmac8_X1: matrix_xqmac8_test.c custom_isa.h ../common/crt.S \
 	$(RISCV_CC) $(CFLAGS_B1) -DUSE_XQMAC8 -T../common/test.ld -I../common \
 		-o $@ matrix_xqmac8_test.c ../common/crt.S ../common/syscalls.c
 
-custom_isa_spike_test: custom_isa_spike_test.c custom_isa.h \
+custom_isa_spike_test: custom_isa_spike_test.c custom_isa.h custom_isa_ref.h \
 		../common/crt.S ../common/syscalls.c Makefile
 	$(RISCV_CC) $(CFLAGS_B1) -T../common/test.ld -I../common \
 		-o $@ custom_isa_spike_test.c ../common/crt.S ../common/syscalls.c
 
-custom_isa_ref_test: custom_isa_ref_test.c custom_isa_ref.h Makefile
+custom_isa_ref_test: custom_isa_ref_test.c custom_isa.h custom_isa_ref.h Makefile
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -o $@ custom_isa_ref_test.c
 
 $(TARGET): $(SOURCES) Makefile

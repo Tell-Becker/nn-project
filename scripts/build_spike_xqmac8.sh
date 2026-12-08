@@ -34,4 +34,4 @@ for raw_path in sys.argv[1:]:
 PY
 
 make -C "$spike_src/build" -j"$(nproc)" libcustomext.so
-printf 'Built Xqmac8 Spike extension: %s/build/libcustomext.so\n' "$spike_src"
+printf 'Built custom ISA Spike extension: %s/build/libcustomext.so\n' "$spike_src"
