@@ -231,8 +231,9 @@ Cycle counts: scalar=5437527 Xqmac8=642929
 For this synthetic slice, Xqmac8 used about 8.46 times fewer cycles than the
 scalar kernel. This is a CV-Wally Verilator cycle-count result for the measured
 kernel only—not a full 197-token projection, model inference, hardware timing,
-or area result. CV-Wally support for Xrequant8 remains planned; its selected
-software/Spike contract is described below.
+or area result. Xrequant8's software/Spike contract and CV-Wally RTL
+implementation are described below; quantized-kernel integration remains
+outstanding.
 
 ## Xrequant8 software and Spike contract
 
@@ -259,5 +260,28 @@ make -C src/test_mac xrequant8-spike-test
 ```
 
 The instruction semantics and encoding are now selected for this project;
-CV-Wally RTL implementation, checkpoint-kernel integration, and cycle
-comparison remain to be done.
+the CV-Wally implementation and functional tests are recorded in the next
+section. Checkpoint-kernel integration and cycle comparison remain to be done.
+
+## Xrequant8 in CV-Wally RTL
+
+Implemented the selected Xrequant8 encoding and semantics in the separate
+CV-Wally checkout at `C:\Users\lwtb0\Documents\cvw`. The controller decodes
+custom-0 opcode `0x0b`, `funct3=0`, `funct7=1` for RV64. The datapath takes the
+signed INT32 accumulator from `rs1` and the packed multiplier, shift, and
+zero-point from `rs2`; it rounds ties away from zero, adds the zero point,
+saturates to signed INT8, and sign-extends the result. Existing `rs1`/`rs2`
+forwarding and load-use stall logic handles both sources.
+
+Extended `examples/C/xqmac8/xqmac8.c` with 10 directed and 512 randomized
+Xrequant8 cases, including exact positive/negative half-way rounding, shift
+zero and maximum shift, lower/upper saturation, and zero-point-induced
+saturation. It also checks forwarding after an ALU producer and a load.
+The Verilator simulation passed both Xqmac8 regression checks and Xrequant8:
+
+```text
+Xqmac8 and Xrequant8 passed: Xqmac8 4 directed, 512 random, 16 chained; Xrequant8 10 directed, 512 random
+```
+
+This verifies the RTL instruction and its dependencies, but does not yet
+integrate Xrequant8 into a quantized projection or measure its cycle impact.

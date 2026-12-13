@@ -15,7 +15,8 @@ DeiT-Tiny-shaped workload on a bare-metal RV64IMC processor.
   instruction adds eight signed INT8 products to a 64-bit accumulator.
 - **Requantization instruction:** the same Spike extension implements
   Xrequant8's fixed-point rounding, zero-point addition, and signed INT8
-  saturation. CV-Wally RTL support is not implemented yet.
+  saturation. CV-Wally RTL support is implemented and functionally tested;
+  quantized-kernel integration remains outstanding.
 - **Verification:** Host reference, Spike instruction, matrix, and projection
   tests are in `src/test_mac/`.
 - **Benchmark:** `scripts/profile_projection.py` profiles the projection
@@ -78,10 +79,11 @@ make -C examples/C/xqmac8
 wsim rv64gc --elf "$WALLY/examples/C/xqmac8/xqmac8" --sim verilator
 ```
 
-The passing test covers directed, randomized, chained, ALU-dependency, and
-load-dependency cases. A separate `projection-cycles` target runs a synthetic
-16-token projection slice with both scalar and Xqmac8 kernels, checks all
-outputs, and reports `mcycle` counts:
+The test covers Xqmac8 directed, randomized, chained, ALU-dependency, and
+load-dependency cases, and Xrequant8 rounding, saturation, randomized, ALU-
+dependency, and load-dependency cases. A separate `projection-cycles` target
+runs a synthetic 16-token projection slice with both scalar and Xqmac8 kernels,
+checks all outputs, and reports `mcycle` counts:
 
 ```sh
 make -C examples/C/xqmac8 projection-cycles

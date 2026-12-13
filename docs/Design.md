@@ -104,7 +104,8 @@ Select checkpoint and add real query-projection exporter		validated on synthetic
 Full model in C (B0/B1)		[todo]
 Xqmac8 in a provisional projection kernel (X1)	Spike correctness and instruction profile	done; model checkpoint not verified
 Xrequant8 software reference + Spike tests		done
-Xrequant8 in CV-Wally RTL + kernel integration		[todo]
+Xrequant8 in CV-Wally RTL + functional tests		done
+Xrequant8 in quantized kernel		[todo]
 Midterm report		[date]
 Xqmac8 in CV-Wally RTL functional test		done
 Xqmac8 in 16-token projection slice + cycle measurement		done; synthetic
