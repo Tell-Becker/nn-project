@@ -1,0 +1,21 @@
+{
+  "method": "Wally kernel cycles divided by Spike dynamic instructions in the kernel function from the saved Wally ELF",
+  "limitations": [
+    "This is a cross-simulator CPI estimate, not Wally cycles divided by a Wally retired-instruction counter.",
+    "Wally cycle measurements include the small counter and call boundary around the function, while the Spike count is function-local.",
+    "The saved ELF was checked against the saved Wally memory image; the original run did not record an ELF hash."
+  ],
+  "spike_isa": "rv64imc_zicsr_zicntr",
+  "B1": {
+    "elf_sha256": "812501c5f92485c41d8055864982b5a090598ff08bc020fa797aa15b801764e8",
+    "kernel_cycles": 241021427,
+    "function_instructions": 51101613,
+    "estimated_cpi": 4.716513
+  },
+  "X1": {
+    "elf_sha256": "bdf1867f1bb84e028ec5eca61e3a35b8216b5edf2f93b2327328b3f31d7cc659",
+    "kernel_cycles": 26557765,
+    "function_instructions": 5712813,
+    "estimated_cpi": 4.648807
+  }
+}

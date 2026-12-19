@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export a checkpoint-backed DeiT-Tiny query projection W8A8 fixture."""
+"""Export a checkpoint-backed DeiT-Tiny attention projection W8A8 fixture."""
 
 import argparse
 import hashlib
@@ -71,14 +71,18 @@ def load_images(image_paths, synthetic_count, seed):
     return images
 
 
-def capture_projection_inputs(model, processor, images, torch):
+def capture_projection_inputs(model, processor, images, torch, projection_name):
     base_model = model.base_model
     try:
-        projection = base_model.encoder.layer[0].attention.attention.query
+        layer = base_model.encoder.layer[0]
+        if projection_name == "attention_output":
+            projection = layer.attention.output.dense
+        else:
+            projection = getattr(layer.attention.attention, projection_name)
     except AttributeError as error:
         raise RuntimeError(
             "The selected checkpoint does not expose the expected DeiT/ViT "
-            "encoder query projection."
+            f"encoder {projection_name} projection."
         ) from error
     captured_inputs = []
     captured_outputs = []
@@ -129,7 +133,7 @@ def export_fixture(args):
         args.checkpoint, revision=resolved_revision
     )
     projection, captured_inputs, captured_outputs = capture_projection_inputs(
-        model, processor, images, torch
+        model, processor, images, torch, args.projection
     )
 
     calibration = np.concatenate(
@@ -143,7 +147,7 @@ def export_fixture(args):
     if weight.shape != (192, 192) or test_input.shape != (197, 192):
         raise ValueError(
             "checkpoint projection shape differs from the expected DeiT-Tiny "
-            f"query projection: input={test_input.shape}, weight={weight.shape}"
+            f"{args.projection} projection: input={test_input.shape}, weight={weight.shape}"
         )
 
     weight_q, weight_scales = quantize_symmetric_weights_per_channel(weight)
@@ -191,7 +195,11 @@ def export_fixture(args):
         "checkpoint": args.checkpoint,
         "checkpoint_revision": resolved_revision,
         "model_type": model.config.model_type,
-        "operator": "deit.encoder.layer.0.attention.attention.query",
+        "operator": (
+            "deit.encoder.layer.0.attention.output.dense"
+            if args.projection == "attention_output"
+            else f"deit.encoder.layer.0.attention.attention.{args.projection}"
+        ),
         "operator_shape": {
             "tokens": int(test_input.shape[0]),
             "input_features": int(weight.shape[1]),
@@ -219,7 +227,7 @@ def export_fixture(args):
                 }
                 for item in images
             ],
-            "method": "min/max over captured layer-0 query inputs",
+            "method": f"min/max over captured layer-0 {args.projection} inputs",
         },
         "preprocessing": json_safe(processor.to_dict()),
         "input_scale": float(input_scale),
@@ -232,7 +240,9 @@ def export_fixture(args):
         },
         "maximum_absolute_output_error": float(error.max()),
         "mean_absolute_output_error": float(error.mean()),
-        "reference": "Original checkpoint query projection on the first fixture input",
+        "reference": (
+            f"Original checkpoint {args.projection} projection on the first fixture input"
+        ),
         "runtime": {
             "torch": torch.__version__,
             "transformers": transformers_version,
@@ -272,6 +282,10 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
     parser.add_argument(
+        "--projection", choices=("query", "key", "value", "attention_output"),
+        default="query",
+    )
+    parser.add_argument(
         "--revision",
         default="main",
         help="Model revision; its resolved immutable commit is recorded in metadata.",
@@ -289,8 +303,13 @@ def parse_args():
         help="Number of deterministic synthetic images when --image is omitted.",
     )
     parser.add_argument("--seed", type=int, default=20261017)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = (
+            DEFAULT_OUTPUT if args.projection == "query"
+            else Path(f"build/deit_tiny_layer0_{args.projection}_w8a8.npz")
+        )
     if args.synthetic_images < 1:
         parser.error("--synthetic-images must be positive")
     if args.output.suffix.lower() != ".npz":

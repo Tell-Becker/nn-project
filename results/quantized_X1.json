@@ -1,0 +1,29 @@
+{
+  "configuration": "quantized_X1",
+  "elf": "../../build/quantized-projection/quantized_X1",
+  "function": "quantized_projection",
+  "function_size_bytes": 242,
+  "work_units": 37824,
+  "dynamic_instructions": 6343420,
+  "custom_instructions": 907776,
+  "xrequant8_instructions": 0,
+  "work_units_per_instruction": 0.005962714119512818,
+  "instruction_mix": {
+    "loads": 1929028,
+    "stores": 37828,
+    "integer_alu": 2359550,
+    "multiply": 37824,
+    "branch": 1071414,
+    "custom": 907776,
+    "requant": 0,
+    "other": 0
+  },
+  "compiler_flags": "-gdwarf-2 -march=rv64imc_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -static -lm -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -Wl,--gc-sections -O2",
+  "command": [
+    "/home/lwtb0/riscv/riscv-isa-sim/build/spike",
+    "-g",
+    "--isa=rv64imc_zicsr",
+    "--extension=xqmac",
+    "../../build/quantized-projection/quantized_X1"
+  ]
+}

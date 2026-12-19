@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-19",
+  "workload": "synthetic 197 x 192 by 192 x 192 projection",
+  "tool": "CV-Wally with Verilator 5.036",
+  "config": "nocache_sync1_rv64imc",
+  "config_sha256": "5f60087e19f5d0824fb32ba9ffcbaadd61a303c907d7e3d933472075dafffa01",
+  "command": "bash scripts/run_wally_projection.sh projection-cpi",
+  "region": "rdcycle, rdinstret, projection function call, rdinstret, rdcycle",
+  "limitations": [
+    "The counter reads are slightly offset and the region includes call and counter overhead.",
+    "This instrumented build is distinct from the original kernel-cycle measurement.",
+    "The configuration inherits additional features from RV64GC and uses no caches and synchronous memory.",
+    "This is a synthetic projection kernel, not complete model inference."
+  ],
+  "B1": {
+    "elf_sha256": "98d2843733efd0a7e28b507415058e4f9cff42ccfb242408fb179f23bc414cf3",
+    "uart_log_sha256": "1287b8ed41fe9539401060dbe6a45e3866ab7b6c42777eb8fc71953649c2a193",
+    "kernel_cycles": 241021478,
+    "retired_instructions": 51101615,
+    "cpi": 4.716513910568189,
+    "spike_retired_instructions": 51101615,
+    "output_checksum": -10185794,
+    "passed": true
+  },
+  "X1": {
+    "elf_sha256": "c19e1a1e00a11ecdcc163ec0f239f964430644245d53aa9f10b0f68dd9cf257d",
+    "uart_log_sha256": "42d2d8a776c9f3ac8a21ddbb61ea3ad386ba488cff362271e79fce9d0776c4c6",
+    "kernel_cycles": 26557718,
+    "retired_instructions": 5712815,
+    "cpi": 4.648797134162405,
+    "spike_retired_instructions": 5712815,
+    "output_checksum": -10185794,
+    "passed": true
+  }
+}

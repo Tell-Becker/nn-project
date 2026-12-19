@@ -52,6 +52,8 @@ def get_disassembly(elf, objdump):
             funct7 = (encoding >> 25) & 0x7f
             if funct3 == 0 and funct7 == 0:
                 mnemonic = "xqmac8"
+            elif funct3 == 0 and funct7 == 1:
+                mnemonic = "xrequant8"
         instructions[address] = mnemonic
     return instructions
 
@@ -66,6 +68,8 @@ def classify(mnemonic):
         return "stores"
     if mnemonic == "xqmac8":
         return "custom"
+    if mnemonic == "xrequant8":
+        return "requant"
     if mnemonic.startswith(("mul", "c.mul")):
         return "multiply"
     if mnemonic.startswith(("b", "j", "c.j", "c.beq", "c.bne", "ret",
@@ -117,7 +121,7 @@ def main():
 
     counts = {name: 0 for name in
               ("loads", "stores", "integer_alu", "multiply", "branch",
-               "custom", "other")}
+               "custom", "requant", "other")}
     for address, count in histogram.items():
         if start <= address < end:
             if address not in instructions:
@@ -134,7 +138,8 @@ def main():
         "function_size_bytes": size,
         "work_units": args.work_units,
         "dynamic_instructions": total,
-        "custom_instructions": counts["custom"],
+        "custom_instructions": counts["custom"] + counts["requant"],
+        "xrequant8_instructions": counts["requant"],
         "work_units_per_instruction": args.work_units / total,
         "instruction_mix": counts,
         "compiler_flags": args.compiler_flags,

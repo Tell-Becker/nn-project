@@ -1,0 +1,26 @@
+{
+  "configuration": "attention_qk_B0",
+  "elf": "attention_qk_B0",
+  "function": "matrix_multiply_scalar_transposed",
+  "function_size_bytes": 334,
+  "work_units": 7451328,
+  "dynamic_instructions": 354178672,
+  "custom_instructions": 0,
+  "work_units_per_instruction": 0.021038330619750023,
+  "instruction_mix": {
+    "loads": 82781382,
+    "stores": 15369555,
+    "integer_alu": 225638503,
+    "multiply": 22586838,
+    "branch": 7802394,
+    "custom": 0,
+    "other": 0
+  },
+  "compiler_flags": "-gdwarf-2 -march=rv64imc_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -static -lm -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -Wl,--gc-sections -O0 -DTOKENS=197 -DINPUT_FEATURES=64 -DOUTPUT_FEATURES=197 -DBATCHES=3 -DATTENTION_QK_BENCH",
+  "command": [
+    "/home/lwtb0/riscv/riscv-isa-sim/build/spike",
+    "-g",
+    "--isa=rv64imc_zicsr",
+    "attention_qk_B0"
+  ]
+}

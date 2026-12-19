@@ -1,0 +1,861 @@
+diff --git a/config/derivlist.txt b/config/derivlist.txt
+index dd0b7b5cf..e0d96b012 100644
+--- a/config/derivlist.txt
++++ b/config/derivlist.txt
+@@ -486,6 +486,17 @@ ZAAMO_SUPPORTED     0
+ ZALRSC_SUPPORTED    0
+ SVADU_SUPPORTED     0
+ 
++# RV64IMC-compatible core with no caches and one-cycle synchronous RAM
++deriv nocache_sync1_rv64imc nocache_rv64gc
++F_SUPPORTED         0
++D_SUPPORTED         0
++IDIV_ON_FPU         0
++ZCF_SUPPORTED       0
++ZCD_SUPPORTED       0
++ZFH_SUPPORTED       0
++RAM_LATENCY         32'd0
++BURST_EN            0
++
+ deriv way_1_4096_512_rv32gc rv32gc
+ DCACHE_NUMWAYS      32'd1
+ DCACHE_WAYSIZEINBYTES 32'd4096
+diff --git a/examples/C/xqmac8/Makefile b/examples/C/xqmac8/Makefile
+new file mode 100644
+index 000000000..2125bcaab
+--- /dev/null
++++ b/examples/C/xqmac8/Makefile
+@@ -0,0 +1,33 @@
++RISCV_CC ?= riscv64-unknown-elf-gcc
++OBJDUMP ?= riscv64-unknown-elf-objdump
++TARGET = xqmac8
++PROJECTION_TARGET = projection_cycles
++COMMON = ../common
++CFLAGS = -gdwarf-2 -O2 -march=rv64gc -mabi=lp64d -mcmodel=medany \
++	-nostdlib -static -fno-tree-loop-distribute-patterns
++
++.PHONY: all projection-cycles remote-files clean
++
++all: $(TARGET) $(TARGET).objdump
++
++projection-cycles: $(PROJECTION_TARGET)
++
++remote-files: all
++	python3 ../../../bin/elf2hex $(TARGET) $(TARGET).memfile
++	../../../bin/extractFunctionRadix.sh $(TARGET).objdump
++
++$(PROJECTION_TARGET): projection_cycles.c $(COMMON)/crt.S \
++		$(COMMON)/syscalls.c $(COMMON)/test.ld
++	$(RISCV_CC) $(CFLAGS) -T$(COMMON)/test.ld -I$(COMMON) -o $@ \
++		projection_cycles.c $(COMMON)/crt.S $(COMMON)/syscalls.c
++
++$(TARGET): $(TARGET).c $(COMMON)/crt.S $(COMMON)/syscalls.c $(COMMON)/test.ld
++	$(RISCV_CC) $(CFLAGS) -T$(COMMON)/test.ld -I$(COMMON) -o $@ \
++		$(TARGET).c $(COMMON)/crt.S $(COMMON)/syscalls.c
++
++$(TARGET).objdump: $(TARGET)
++	$(OBJDUMP) -S -d $< > $@
++
++clean:
++	rm -f $(TARGET) $(TARGET).objdump $(TARGET).memfile \
++		$(TARGET).objdump.addr $(TARGET).objdump.lab $(PROJECTION_TARGET)
+diff --git a/examples/C/xqmac8/README.md b/examples/C/xqmac8/README.md
+new file mode 100644
+index 000000000..355594455
+--- /dev/null
++++ b/examples/C/xqmac8/README.md
+@@ -0,0 +1,29 @@
++# Xqmac8 and Xrequant8 VCS test
++
++The test binary is built on a machine or container with the RISC-V GNU
++toolchain. The EE workstation itself does not need that toolchain.
++
++From this directory, run:
++
++```bash
++make remote-files
++```
++
++This creates the ELF, `.memfile`, `.objdump`, `.objdump.addr`, and
++`.objdump.lab` files required by the CVW testbench. Copy those files to the
++same directory on the EE workstation. The workstation checkout must contain
++the same custom-instruction RTL and test source; clone your feature branch,
++not the upstream OpenHW repository.
++
++On the workstation, after configuring `WALLY` and the VCS environment:
++
++```bash
++WKDIR="$WALLY/sim/vcs/wkdir/rv64gc_xqmac8"
++python3 "$WALLY/sim/vcs/run_vcs" compile rv64gc xqmac8 --wkdir "$WKDIR"
++python3 "$WALLY/sim/vcs/run_vcs" run rv64gc xqmac8 --wkdir "$WKDIR" \
++  --args "+ElfFile=$WALLY/examples/C/xqmac8/xqmac8 +UART_LOG=1 +UART_LOG_FILE=$WALLY/examples/C/xqmac8/uart.log"
++```
++
++The UART output reports directed, random, chained, forwarding, and
++Xrequant8 checks. Keep generated binaries and licensed technology libraries
++out of commits.
+diff --git a/examples/C/xqmac8/projection_cycles.c b/examples/C/xqmac8/projection_cycles.c
+new file mode 100644
+index 000000000..6d49c8519
+--- /dev/null
++++ b/examples/C/xqmac8/projection_cycles.c
+@@ -0,0 +1,157 @@
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#define TOKENS 16
++#define INPUT_FEATURES 192
++#define OUTPUT_FEATURES 192
++
++static int8_t activations[TOKENS * INPUT_FEATURES] __attribute__((aligned(8)));
++static int8_t transposed_weights[OUTPUT_FEATURES * INPUT_FEATURES]
++    __attribute__((aligned(8)));
++static int32_t scalar_output[TOKENS * OUTPUT_FEATURES];
++static int32_t xqmac8_output[TOKENS * OUTPUT_FEATURES];
++
++static uint32_t random_state = UINT32_C(0x6d2b79f5);
++
++static uint32_t next_random(void)
++{
++    random_state ^= random_state << 13;
++    random_state ^= random_state >> 17;
++    random_state ^= random_state << 5;
++    return random_state;
++}
++
++static int8_t random_i8(void)
++{
++    uint32_t byte = next_random() & 0xffU;
++    int32_t value = byte < 128U ? (int32_t)byte : (int32_t)byte - 256;
++    return (int8_t)value;
++}
++
++static uint64_t read_cycle(void)
++{
++    uint64_t cycle;
++    __asm__ volatile ("rdcycle %0" : "=r"(cycle) :: "memory");
++    return cycle;
++}
++
++static uint64_t load_packed_i8x8(const int8_t *values)
++{
++    uint64_t packed;
++    memcpy(&packed, values, sizeof(packed));
++    return packed;
++}
++
++static uint64_t xqmac8_execute(uint64_t accumulator,
++                              uint64_t packed_left,
++                              uint64_t packed_right)
++{
++    __asm__ volatile (
++        ".insn r 0x0b, 0, 0, %0, %1, %2"
++        : "+r"(accumulator)
++        : "r"(packed_left), "r"(packed_right));
++    return accumulator;
++}
++
++static void prepare_data(void)
++{
++    for (int index = 0; index < TOKENS * INPUT_FEATURES; index++) {
++        activations[index] = random_i8();
++    }
++    for (int index = 0; index < OUTPUT_FEATURES * INPUT_FEATURES; index++) {
++        transposed_weights[index] = random_i8();
++    }
++}
++
++__attribute__((noinline))
++static void matrix_multiply_scalar(void)
++{
++    for (int token = 0; token < TOKENS; token++) {
++        for (int output_feature = 0; output_feature < OUTPUT_FEATURES;
++             output_feature++) {
++            int32_t accumulator = 0;
++            for (int input = 0; input < INPUT_FEATURES; input++) {
++                accumulator +=
++                    (int32_t)activations[token * INPUT_FEATURES + input] *
++                    (int32_t)transposed_weights[
++                        output_feature * INPUT_FEATURES + input];
++            }
++            scalar_output[token * OUTPUT_FEATURES + output_feature] =
++                accumulator;
++        }
++    }
++}
++
++__attribute__((noinline))
++static void matrix_multiply_xqmac8(void)
++{
++    for (int token = 0; token < TOKENS; token++) {
++        for (int output_feature = 0; output_feature < OUTPUT_FEATURES;
++             output_feature++) {
++            uint64_t accumulator = 0;
++            for (int input = 0; input < INPUT_FEATURES; input += 8) {
++                uint64_t packed_activations = load_packed_i8x8(
++                    &activations[token * INPUT_FEATURES + input]);
++                uint64_t packed_weights = load_packed_i8x8(
++                    &transposed_weights[output_feature * INPUT_FEATURES +
++                                        input]);
++                accumulator = xqmac8_execute(accumulator,
++                                             packed_activations,
++                                             packed_weights);
++            }
++            xqmac8_output[token * OUTPUT_FEATURES + output_feature] =
++                (int32_t)accumulator;
++        }
++    }
++}
++
++int main(void)
++{
++    prepare_data();
++
++    uint64_t scalar_start = read_cycle();
++    matrix_multiply_scalar();
++    uint64_t scalar_cycles = read_cycle() - scalar_start;
++
++    uint64_t xqmac8_start = read_cycle();
++    matrix_multiply_xqmac8();
++    uint64_t xqmac8_cycles = read_cycle() - xqmac8_start;
++
++    unsigned mismatches = 0;
++    int64_t checksum = 0;
++    for (int token = 0; token < TOKENS; token++) {
++        for (int output_feature = 0; output_feature < OUTPUT_FEATURES;
++             output_feature++) {
++            int64_t reference = 0;
++            for (int input = 0; input < INPUT_FEATURES; input++) {
++                reference +=
++                    (int64_t)activations[token * INPUT_FEATURES + input] *
++                    (int64_t)transposed_weights[
++                        output_feature * INPUT_FEATURES + input];
++            }
++
++            int index = token * OUTPUT_FEATURES + output_feature;
++            int32_t expected = (int32_t)reference;
++            if (scalar_output[index] != expected ||
++                xqmac8_output[index] != expected) {
++                mismatches++;
++            }
++            checksum += xqmac8_output[index];
++        }
++    }
++    if (mismatches != 0) {
++        printf("Projection slice failed: %u mismatches\n\r", mismatches);
++        return 1;
++    }
++
++    printf("Projection slice passed: %d x %d by %d x %d; "
++           "%d MACs; checksum %lld\n\r",
++           TOKENS, INPUT_FEATURES, INPUT_FEATURES, OUTPUT_FEATURES,
++           TOKENS * INPUT_FEATURES * OUTPUT_FEATURES,
++           (long long)checksum);
++    printf("Cycle counts: scalar=%llu Xqmac8=%llu\n\r",
++           (unsigned long long)scalar_cycles,
++           (unsigned long long)xqmac8_cycles);
++    return 0;
++}
+diff --git a/examples/C/xqmac8/xqmac8.c b/examples/C/xqmac8/xqmac8.c
+new file mode 100644
+index 000000000..5d437fc24
+--- /dev/null
++++ b/examples/C/xqmac8/xqmac8.c
+@@ -0,0 +1,280 @@
++#include <stdint.h>
++#include <stdio.h>
++
++static inline uint64_t xqmac8_execute(uint64_t accumulator,
++                                      uint64_t packed_left,
++                                      uint64_t packed_right)
++{
++    __asm__ volatile (
++        ".insn r 0x0b, 0, 0, %0, %1, %2"
++        : "+r"(accumulator)
++        : "r"(packed_left), "r"(packed_right));
++    return accumulator;
++}
++
++static int32_t signed_byte(uint64_t packed, unsigned lane)
++{
++    uint32_t byte = (uint32_t)((packed >> (lane * 8U)) & UINT64_C(0xff));
++    return byte < 128U ? (int32_t)byte : (int32_t)byte - 256;
++}
++
++static uint64_t xqmac8_reference(uint64_t accumulator,
++                                uint64_t packed_left,
++                                uint64_t packed_right)
++{
++    int64_t dot_product = 0;
++
++    for (unsigned lane = 0; lane < 8; lane++) {
++        dot_product += (int64_t)signed_byte(packed_left, lane) *
++                       signed_byte(packed_right, lane);
++    }
++
++    return accumulator + (uint64_t)dot_product;
++}
++
++static int32_t signed_word(uint32_t bits)
++{
++    int64_t value = bits < UINT32_C(0x80000000)
++                        ? (int64_t)bits
++                        : (int64_t)bits - INT64_C(0x100000000);
++    return (int32_t)value;
++}
++
++static int8_t xrequant8_reference(int32_t accumulator,
++                                  uint64_t packed_parameters)
++{
++    int32_t multiplier = signed_word((uint32_t)packed_parameters);
++    unsigned shift = (unsigned)((packed_parameters >> 32) & UINT64_C(0x1f));
++    uint8_t zero_point_bits =
++        (uint8_t)((packed_parameters >> 37) & UINT64_C(0xff));
++    int32_t zero_point = zero_point_bits < 128U
++                             ? (int32_t)zero_point_bits
++                             : (int32_t)zero_point_bits - 256;
++    int64_t product = (int64_t)accumulator * multiplier;
++    int64_t rounded;
++
++    if (shift == 0) {
++        rounded = product;
++    } else {
++        uint64_t magnitude = product < 0
++                                 ? (uint64_t)(-(product + 1)) + 1U
++                                 : (uint64_t)product;
++        uint64_t rounded_magnitude =
++            (magnitude + (UINT64_C(1) << (shift - 1U))) >> shift;
++        rounded = product < 0 ? -(int64_t)rounded_magnitude
++                              : (int64_t)rounded_magnitude;
++    }
++
++    rounded += zero_point;
++    if (rounded > 127) {
++        return INT8_MAX;
++    }
++    if (rounded < -128) {
++        return INT8_MIN;
++    }
++    return (int8_t)rounded;
++}
++
++static uint64_t pack_xrequant8_parameters(int32_t multiplier,
++                                          uint8_t shift,
++                                          int8_t zero_point)
++{
++    return (uint64_t)(uint32_t)multiplier |
++           ((uint64_t)shift << 32) |
++           ((uint64_t)(uint8_t)zero_point << 37);
++}
++
++static int64_t xrequant8_execute(int32_t accumulator,
++                                 uint64_t packed_parameters)
++{
++    int64_t result;
++    int64_t sign_extended_accumulator = accumulator;
++    __asm__ volatile (
++        ".insn r 0x0b, 0, 1, %0, %1, %2"
++        : "=r"(result)
++        : "r"(sign_extended_accumulator), "r"(packed_parameters));
++    return result;
++}
++
++static uint64_t next_random(uint64_t *state)
++{
++    *state ^= *state << 13;
++    *state ^= *state >> 7;
++    *state ^= *state << 17;
++    return *state;
++}
++
++static int check_accumulator_forwarding(void)
++{
++    const uint64_t packed_left = UINT64_C(0x807f0102fe03fd04);
++    const uint64_t packed_right = UINT64_C(0x7f80ff02fd04fe03);
++    register uint64_t accumulator;
++    uint64_t actual;
++    uint64_t expected;
++
++    __asm__ volatile (
++        "addi %0, zero, 11\n\t"
++        ".insn r 0x0b, 0, 0, %0, %1, %2"
++        : "=&r"(accumulator)
++        : "r"(packed_left), "r"(packed_right));
++    actual = accumulator;
++    expected = xqmac8_reference(11, packed_left, packed_right);
++    if (actual != expected) {
++        printf("FAIL ALU-to-Xqmac accumulator forwarding\n\r");
++        return 1;
++    }
++
++    static volatile uint64_t loaded_accumulator = UINT64_C(0x123456789abcdef0);
++    expected = xqmac8_reference(loaded_accumulator, packed_left, packed_right);
++    __asm__ volatile (
++        "ld %0, 0(%3)\n\t"
++        ".insn r 0x0b, 0, 0, %0, %1, %2"
++        : "=&r"(accumulator)
++        : "r"(packed_left), "r"(packed_right), "r"(&loaded_accumulator)
++        : "memory");
++    actual = accumulator;
++    if (actual != expected) {
++        printf("FAIL load-to-Xqmac: expected 0x%016lx, got 0x%016lx\n\r",
++               (unsigned long)expected, (unsigned long)actual);
++        return 1;
++    }
++    return 0;
++}
++
++static int check_case(uint64_t accumulator, uint64_t packed_left,
++                     uint64_t packed_right, unsigned index)
++{
++    uint64_t actual = xqmac8_execute(accumulator, packed_left, packed_right);
++    uint64_t expected =
++        xqmac8_reference(accumulator, packed_left, packed_right);
++
++    if (actual != expected) {
++        printf("FAIL case %u: expected 0x%016lx, got 0x%016lx\n\r",
++               index, (unsigned long)expected, (unsigned long)actual);
++        return 1;
++    }
++    return 0;
++}
++
++static int check_requant_case(const char *name, int32_t accumulator,
++                              int32_t multiplier, uint8_t shift,
++                              int8_t zero_point)
++{
++    uint64_t packed_parameters =
++        pack_xrequant8_parameters(multiplier, shift, zero_point);
++    int64_t expected = xrequant8_reference(accumulator, packed_parameters);
++    int64_t actual = xrequant8_execute(accumulator, packed_parameters);
++
++    if (actual != expected) {
++        printf("FAIL %s: expected %lld, got %lld\n\r",
++               name, (long long)expected, (long long)actual);
++        return 1;
++    }
++    return 0;
++}
++
++static int check_requant_forwarding(void)
++{
++    const uint64_t packed_parameters =
++        pack_xrequant8_parameters(3, 1, -1);
++    register uint64_t accumulator;
++    int64_t expected =
++        xrequant8_reference(11, packed_parameters);
++
++    __asm__ volatile (
++        "addi %0, zero, 11\n\t"
++        ".insn r 0x0b, 0, 1, %0, %0, %1"
++        : "=&r"(accumulator)
++        : "r"(packed_parameters));
++    if ((int64_t)accumulator != expected) {
++        printf("FAIL ALU-to-Xrequant forwarding\n\r");
++        return 1;
++    }
++
++    static volatile int32_t loaded_accumulator = -1234567;
++    expected = xrequant8_reference(loaded_accumulator, packed_parameters);
++    __asm__ volatile (
++        "lw %0, 0(%2)\n\t"
++        ".insn r 0x0b, 0, 1, %0, %0, %1"
++        : "=&r"(accumulator)
++        : "r"(packed_parameters), "r"(&loaded_accumulator)
++        : "memory");
++    if ((int64_t)accumulator != expected) {
++        printf("FAIL load-to-Xrequant forwarding\n\r");
++        return 1;
++    }
++    return 0;
++}
++
++int main(void)
++{
++    const uint64_t all_ones = UINT64_C(0x0101010101010101);
++    const uint64_t all_min = UINT64_C(0x8080808080808080);
++    uint64_t random_state = UINT64_C(0x1d3a5b79c2468ace);
++    unsigned failures = 0;
++
++    failures += check_accumulator_forwarding();
++    failures += check_requant_forwarding();
++    failures += check_case(0, all_ones, all_ones, 0);
++    failures += check_case(17, all_min, all_min, 1);
++    failures += check_case(UINT64_MAX - 2, all_ones, all_ones, 2);
++    failures += check_case(UINT64_C(0x123456789abcdef0),
++                           UINT64_C(0x807f0102fe03fd04),
++                           UINT64_C(0x7f80ff02fd04fe03), 3);
++
++    for (unsigned i = 0; i < 512; i++) {
++        uint64_t accumulator = next_random(&random_state);
++        uint64_t packed_left = next_random(&random_state);
++        uint64_t packed_right = next_random(&random_state);
++        failures += check_case(accumulator, packed_left, packed_right, i + 4);
++    }
++
++    failures += check_requant_case("Xrequant8 positive half", 1, 1, 1, 0);
++    failures += check_requant_case("Xrequant8 negative half", -1, 1, 1, 0);
++    failures += check_requant_case("Xrequant8 shift zero", -3, 2, 0, 0);
++    failures += check_requant_case("Xrequant8 zero point", 3, 1, 1, -1);
++    failures += check_requant_case("Xrequant8 upper saturation", 100, 2, 0, 0);
++    failures += check_requant_case("Xrequant8 lower saturation", -100, 2, 0, 0);
++    failures += check_requant_case("Xrequant8 upper zp saturation",
++                                   120, 1, 0, 10);
++    failures += check_requant_case("Xrequant8 lower zp saturation",
++                                   -120, 1, 0, -10);
++    failures += check_requant_case("Xrequant8 positive boundary",
++                                   INT32_MAX, 1, 31, 0);
++    failures += check_requant_case("Xrequant8 negative boundary",
++                                   INT32_MIN, 1, 31, 0);
++    for (unsigned i = 0; i < 512; i++) {
++        int32_t accumulator = signed_word((uint32_t)next_random(&random_state));
++        int32_t multiplier = signed_word((uint32_t)next_random(&random_state));
++        uint8_t shift = (uint8_t)(next_random(&random_state) % 32U);
++        uint8_t zero_point_bits = (uint8_t)next_random(&random_state);
++        int8_t zero_point = (int8_t)(zero_point_bits < 128U
++                                         ? (int32_t)zero_point_bits
++                                         : (int32_t)zero_point_bits - 256);
++        failures += check_requant_case("Xrequant8 randomized",
++                                       accumulator, multiplier,
++                                       shift, zero_point);
++    }
++
++    uint64_t chained = UINT64_C(0x100000000);
++    uint64_t expected = chained;
++    for (unsigned i = 0; i < 16; i++) {
++        uint64_t left = next_random(&random_state);
++        uint64_t right = next_random(&random_state);
++        chained = xqmac8_execute(chained, left, right);
++        expected = xqmac8_reference(expected, left, right);
++    }
++    if (chained != expected) {
++        printf("FAIL chained accumulator: expected 0x%016lx, got 0x%016lx\n\r",
++               (unsigned long)expected, (unsigned long)chained);
++        failures++;
++    }
++
++    if (failures != 0) {
++        printf("Xqmac8 failed: %u mismatches\n\r", failures);
++        return 1;
++    }
++    printf("Xqmac8 and Xrequant8 passed: Xqmac8 4 directed, 512 random, "
++           "16 chained; Xrequant8 10 directed, 512 random\n\r");
++    return 0;
++}
+diff --git a/src/ieu/controller.sv b/src/ieu/controller.sv
+index 4498043a8..555dcd7ec 100644
+--- a/src/ieu/controller.sv
++++ b/src/ieu/controller.sv
+@@ -43,7 +43,7 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+   output logic        StructuralStallD,        // Structural stalls detected by controller
+   output logic        LoadStallD,              // Structural stalls for load, sent to performance counters
+   output logic        StoreStallD,             // load after store hazard
+-  output logic [4:0]  Rs1D, Rs2D, Rs2E,        // Register sources to read in Decode or Execute stage
++  output logic [4:0]  Rs1D, Rs2D, Rs2E, Rs3D,  // Register sources to read in Decode or Execute stage
+   // Execute stage control signals
+   input  logic        StallE, FlushE,          // Stall, flush Execute stage
+   input  logic [1:0]  FlagsE,                  // Comparison flags ({eq, lt})
+@@ -67,10 +67,12 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+   output logic        BMUActiveE,              // Bit manipulation instruction being executed
+   output logic [1:0]  CZeroE,                  // {czero.nez, czero.eqz} instructions active
+   output logic        MDUActiveE,              // Mul/Div instruction being executed
++  output logic        XqmacE,                          // Xqmac8 instruction in Execute
++  output logic        XrequantE,               // Xrequant8 instruction in Execute
+   output logic [3:0]  CMOpM,                   // 1: cbo.inval; 2: cbo.clean; 4: cbo.flush; 8: cbo.zero
+   output logic        IFUPrefetchE,            // instruction prefetch
+   output logic        LSUPrefetchM,            // data prefetch
+-  output logic [1:0]  ForwardAE, ForwardBE,    // Select signals for forwarding multiplexers
++  output logic [1:0]  ForwardAE, ForwardBE, ForwardCE, // Select signals for forwarding multiplexers
+   // Memory stage control signals
+   input  logic        StallM, FlushM,          // Stall, flush Memory stage
+   output logic [1:0]  MemRWE,                  // Mem read/write: MemRWM[1] = 1 for read, MemRWM[0] = 1 for write
+@@ -93,6 +95,7 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+ );
+ 
+   logic [4:0] Rs1E;                      // pipelined register sources
++  logic [4:0] Rs3E;                      // Xqmac8 accumulator source
+   logic [6:0] OpD;                             // Opcode in Decode stage
+   logic [2:0] Funct3D;                         // Funct3 field in Decode stage
+   logic [6:0] Funct7D;                         // Funct7 field in Decode stage
+@@ -158,6 +161,8 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+   logic        MatchDE;                        // Match between a source register in Decode stage and destination register in Execute stage
+   logic        FCvtIntStallD, MDUStallD, CSRRdStallD; // Stall due to conversion, load, multiply/divide, CSR read
+   logic        FunctCZeroD;                    // Funct7 and Funct3 indicate czero.* (not including Op check)
++  logic        XqmacD;                         // Xqmac8 instruction in Decode
++  logic        XrequantD;                      // Xrequant8 instruction in Decode
+   logic        BUW64D;                         // Indicates if it is a .uw type B instruction in Decode Stage
+ 
+   // Extract fields
+@@ -166,6 +171,7 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+   assign Funct7D = InstrD[31:25];
+   assign Rs1D    = InstrD[19:15];
+   assign Rs2D    = InstrD[24:20];
++  assign Rs3D    = XqmacD ? InstrD[11:7] : 5'b0;
+   assign RdD     = InstrD[11:7];
+ 
+   // Funct 7 checking
+@@ -276,6 +282,10 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+                       ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // R-type
+                   else if (MFunctD)
+                       ControlsD = `CTRLW'b1_000_00_00_011_0_0_0_0_0_0_0_0_1_00_0_0; // Multiply/Divide
++      7'b0001011: if ((P.XLEN == 64) & (Funct3D == 3'b000) & (Funct7D == 7'b0))
++                      ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // Xqmac8
++                  else if ((P.XLEN == 64) & (Funct3D == 3'b000) & (Funct7D == 7'b1))
++                      ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_0_0_0_0_0_00_0_0; // Xrequant8
+       7'b0110111:     ControlsD = `CTRLW'b1_100_01_00_000_0_0_0_1_0_0_0_0_0_00_0_0; // lui
+       7'b0111011: if (RWFunctD)
+                       ControlsD = `CTRLW'b1_000_00_00_000_0_1_0_0_1_0_0_0_0_00_0_0; // R-type W instructions for RV64i
+@@ -305,6 +315,10 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+           PrivilegedD, FenceXD, MDUD, AtomicD, CMOD, unused} = IllegalIEUFPUInstrD ? `CTRLW'b0 : ControlsD;
+ 
+   assign CSRZeroSrcD = InstrD[14] ? (InstrD[19:15] == 0) : (Rs1D == 0); // Is a CSR instruction using zero as the source?
++  assign XqmacD = (P.XLEN == 64) & (OpD == 7'b0001011) &
++                  (Funct3D == 3'b000) & (Funct7D == 7'b0) & ~IllegalIEUFPUInstrD;
++  assign XrequantD = (P.XLEN == 64) & (OpD == 7'b0001011) &
++                     (Funct3D == 3'b000) & (Funct7D == 7'b1) & ~IllegalIEUFPUInstrD;
+   assign CSRWriteD = CSRReadD & !(CSRZeroSrcD & InstrD[13]);            // Don't write if setting or clearing zeros
+   assign SFenceVmaD = PrivilegedD & (InstrD[31:25] ==  7'b0001001);
+   assign FenceD = SFenceVmaD | FenceXD; // possible sfence.vma or fence.i
+@@ -424,7 +438,10 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+                            {ALUSelectE, IEURegWriteE, ResultSrcE, MemRWE, JumpE, BranchE, ALUSrcAE, ALUSrcBE, ALUResultSrcE, CSRReadE, CSRWriteE, PrivilegedE, Funct3E, Funct7E, W64E, UW64E, SubArithE, MDUE, AtomicE, InvalidateICacheE, FlushDCacheE, FenceE, CMOpE, IFUPrefetchE, LSUPrefetchE, CZeroE, InstrValidE});
+   flopenrc #(5)  Rs1EReg(clk, reset, FlushE, ~StallE, Rs1D, Rs1E);
+   flopenrc #(5)  Rs2EReg(clk, reset, FlushE, ~StallE, Rs2D, Rs2E);
++  flopenrc #(5)  Rs3EReg(clk, reset, FlushE, ~StallE, Rs3D, Rs3E);
+   flopenrc #(5)  RdEReg(clk, reset, FlushE, ~StallE, RdD, RdE);
++  flopenrc #(1)  XqmacEReg(clk, reset, FlushE, ~StallE, XqmacD, XqmacE);
++  flopenrc #(1)  XrequantEReg(clk, reset, FlushE, ~StallE, XrequantD, XrequantE);
+ 
+   // Branch Logic
+   //  The comparator handles both signed and unsigned branches using BranchSignedE
+@@ -461,6 +478,7 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+   always_comb begin
+     ForwardAE = 2'b00;
+     ForwardBE = 2'b00;
++    ForwardCE = 2'b00;
+     if (Rs1E != 5'b0)
+       if      ((Rs1E == RdM) & RegWriteM) ForwardAE = 2'b10;
+       else if ((Rs1E == RdW) & RegWriteW) ForwardAE = 2'b01;
+@@ -468,11 +486,16 @@ module controller import cvw::*;  #(parameter cvw_t P) (
+     if (Rs2E != 5'b0)
+       if      ((Rs2E == RdM) & RegWriteM) ForwardBE = 2'b10;
+       else if ((Rs2E == RdW) & RegWriteW) ForwardBE = 2'b01;
++
++    if (Rs3E != 5'b0)
++      if      ((Rs3E == RdM) & RegWriteM) ForwardCE = 2'b10;
++      else if ((Rs3E == RdW) & RegWriteW) ForwardCE = 2'b01;
+   end
+ 
+   // Stall on dependent operations that finish in Mem Stage and can't bypass in time
+   // Structural hazard causes stall if any of these events occur
+-  assign MatchDE = ((Rs1D == RdE) | (Rs2D == RdE)) & (RdE != 5'b0); // Decode-stage instruction source depends on result from execute stage instruction
++  assign MatchDE = ((Rs1D == RdE) | (Rs2D == RdE) |
++                    (XqmacD & (RdD == RdE))) & (RdE != 5'b0); // Decode-stage instruction source depends on result from execute stage instruction
+   assign LoadStallD = (MemReadE|SCE) & MatchDE;
+   assign StoreStallD = MemRWD[1] & MemRWE[0];   // Store or AMO followed by load or AMO
+   assign CSRRdStallD = CSRReadE & MatchDE;
+diff --git a/src/ieu/datapath.sv b/src/ieu/datapath.sv
+index b910859f9..46c21a73a 100644
+--- a/src/ieu/datapath.sv
++++ b/src/ieu/datapath.sv
+@@ -33,14 +33,16 @@ module datapath import cvw::*;  #(parameter cvw_t P) (
+   // Decode stage signals
+   input  logic [2:0]        ImmSrcD,                 // Selects type of immediate extension
+   input  logic [31:0]       InstrD,                  // Instruction in Decode stage
+-  input  logic [4:0]        Rs1D, Rs2D, Rs2E,             // Source registers
++  input  logic [4:0]        Rs1D, Rs2D, Rs2E, Rs3D,       // Source registers
+   // Execute stage signals
+   input  logic [P.XLEN-1:0] PCE,                     // PC in Execute stage
+   input  logic [P.XLEN-1:0] PCLinkE,                 // PC + 4 (of instruction in Execute stage)
+   input  logic [2:0]        Funct3E,                 // Funct3 field of instruction in Execute stage
+   input  logic [6:0]        Funct7E,                 // Funct7 field of instruction in Execute stage
+   input  logic              StallE, FlushE,          // Stall, flush Execute stage
+-  input  logic [1:0]        ForwardAE, ForwardBE,    // Forward ALU operands from later stages
++  input  logic [1:0]        ForwardAE, ForwardBE, ForwardCE, // Forward ALU operands from later stages
++  input  logic              XqmacE,                  // Xqmac8 instruction in Execute
++  input  logic              XrequantE,               // Xrequant8 instruction in Execute
+   input  logic              W64E,UW64E,              // W64/.uw-type instruction
+   input  logic              SubArithE,               // Subtraction or arithmetic shift
+   input  logic              ALUSrcAE, ALUSrcBE,      // ALU operands
+@@ -78,13 +80,17 @@ module datapath import cvw::*;  #(parameter cvw_t P) (
+ 
+   // Fetch stage signals
+   // Decode stage signals
+-  logic [P.XLEN-1:0] R1D, R2D;                       // Read data from Rs1 (RD1), Rs2 (RD2)
++  logic [P.XLEN-1:0] R1D, R2D, R3D;                  // Read data from Rs1, Rs2, and Xqmac8 accumulator
+   logic [P.XLEN-1:0] ImmExtD;                        // Extended immediate in Decode stage
+   // Execute stage signals
+-  logic [P.XLEN-1:0] R1E, R2E;                       // Source operands read from register file
++  logic [P.XLEN-1:0] R1E, R2E, R3E;                  // Source operands read from register file
+   logic [P.XLEN-1:0] ImmExtE;                        // Extended immediate in Execute stage
+   logic [P.XLEN-1:0] SrcAE, SrcBE;                   // ALU operands
+-  logic [P.XLEN-1:0] ALUResultE, AltResultE, IEUResultE; // ALU result, Alternative result (ImmExtE or PC+4), result of execution stage
++  logic [P.XLEN-1:0] ALUResultE, ALUBaseResultE, XqmacResultE, XrequantResultE;
++  logic [P.XLEN-1:0] ForwardedSrcCE;
++  logic [P.XLEN-1:0] AltResultE, IEUResultE;          // Alternative result and result of execution stage
++  logic signed [18:0] XqmacDotE;
++  logic signed [7:0] XrequantByteE;
+   logic [P.XLEN-1:0] IEUAdrRawE;                     // ALU sum before clearing bit 0 of a jump target
+   // Memory stage signals
+   logic [P.XLEN-1:0] IEUResultM;                     // Result from execution stage
+@@ -97,20 +103,84 @@ module datapath import cvw::*;  #(parameter cvw_t P) (
+   logic [P.XLEN-1:0] MulDivResultW;                  // Multiply always comes from MDU.  Divide could come from MDU or FPU (when using fdivsqrt for integer division)
+ 
+   // Decode stage
+-  regfile #(P.XLEN, P.E_SUPPORTED) regf(clk, reset, RegWriteW, Rs1D, Rs2D, RdW, ResultW, R1D, R2D);
++  regfile #(P.XLEN, P.E_SUPPORTED) regf(
++    .clk, .reset, .we3(RegWriteW), .a1(Rs1D), .a2(Rs2D), .a3(RdW),
++    .a4(Rs3D), .wd3(ResultW), .rd1(R1D), .rd2(R2D), .rd3(R3D));
+   extend #(P)        ext(.InstrD(InstrD[31:7]), .ImmSrcD, .ImmExtD);
+ 
+   // Execute stage pipeline register and logic
+   flopenrc #(P.XLEN) RD1EReg(clk, reset, FlushE, ~StallE, R1D, R1E);
+   flopenrc #(P.XLEN) RD2EReg(clk, reset, FlushE, ~StallE, R2D, R2E);
++  flopenrc #(P.XLEN) RD3EReg(clk, reset, FlushE, ~StallE, R3D, R3E);
+   flopenrc #(P.XLEN) ImmExtEReg(clk, reset, FlushE, ~StallE, ImmExtD, ImmExtE);
+ 
+   mux3  #(P.XLEN)  faemux(R1E, ResultW, IFResultM, ForwardAE, ForwardedSrcAE);
+   mux3  #(P.XLEN)  fbemux(R2E, ResultW, IFResultM, ForwardBE, ForwardedSrcBE);
++  mux3  #(P.XLEN)  facemux(R3E, ResultW, IFResultM, ForwardCE, ForwardedSrcCE);
+   comparator #(P.XLEN) comp(ForwardedSrcAE, ForwardedSrcBE, BranchSignedE, FlagsE);
+   mux2  #(P.XLEN)  srcamux(ForwardedSrcAE, PCE, ALUSrcAE, SrcAE);
+   mux2  #(P.XLEN)  srcbmux(ForwardedSrcBE, ImmExtE, ALUSrcBE, SrcBE);
+-  alu   #(P)       alu(SrcAE, SrcBE, W64E, UW64E, SubArithE, ALUSelectE, BSelectE, ZBBSelectE, Funct3E, Funct7E, Rs2E, BALUControlE, BMUActiveE, CZeroE, ALUResultE, IEUAdrRawE);
++  alu   #(P)       alu(SrcAE, SrcBE, W64E, UW64E, SubArithE, ALUSelectE, BSelectE, ZBBSelectE, Funct3E, Funct7E, Rs2E, BALUControlE, BMUActiveE, CZeroE, ALUBaseResultE, IEUAdrRawE);
++
++  function automatic logic signed [18:0] xqmac8_dot(input logic [63:0] left, right);
++    logic signed [15:0] laneLeft, laneRight;
++    integer lane;
++    begin
++      xqmac8_dot = '0;
++      for (lane = 0; lane < 8; lane = lane + 1) begin
++        laneLeft = {{8{left[lane*8+7]}}, left[lane*8 +: 8]};
++        laneRight = {{8{right[lane*8+7]}}, right[lane*8 +: 8]};
++        xqmac8_dot = xqmac8_dot + laneLeft * laneRight;
++      end
++    end
++  endfunction
++
++  assign XqmacDotE = xqmac8_dot(ForwardedSrcAE, ForwardedSrcBE);
++  assign XqmacResultE = ForwardedSrcCE + {{(P.XLEN-19){XqmacDotE[18]}}, XqmacDotE};
++
++  function automatic logic signed [7:0] xrequant8(
++    input logic [63:0] accumulator_bits,
++    input logic [63:0] parameter_bits
++  );
++    logic signed [63:0] accumulator, multiplier, product;
++    logic signed [63:0] rounded, adjusted;
++    logic [63:0] magnitude, rounded_magnitude;
++    logic [4:0] shift_amount;
++    logic signed [7:0] zero_point;
++    begin
++      accumulator = {{32{accumulator_bits[31]}}, accumulator_bits[31:0]};
++      multiplier = {{32{parameter_bits[31]}}, parameter_bits[31:0]};
++      shift_amount = parameter_bits[36:32];
++      zero_point = parameter_bits[44:37];
++      product = accumulator * multiplier;
++
++      if (shift_amount == 0) begin
++        rounded = product;
++      end else begin
++        magnitude = product[63] ? (~product + 64'd1) : product;
++        rounded_magnitude =
++            (magnitude + (64'd1 << (shift_amount - 1'b1))) >> shift_amount;
++        rounded = product[63] ? -$signed(rounded_magnitude)
++                              : $signed(rounded_magnitude);
++      end
++
++      adjusted = rounded + {{56{zero_point[7]}}, zero_point};
++      if (adjusted > 64'sd127)
++        xrequant8 = 8'sd127;
++      else if (adjusted < -64'sd128)
++        xrequant8 = -8'sd128;
++      else
++        xrequant8 = adjusted[7:0];
++    end
++  endfunction
++
++  assign XrequantByteE = xrequant8(
++      {{(64-P.XLEN){1'b0}}, ForwardedSrcAE},
++      {{(64-P.XLEN){1'b0}}, ForwardedSrcBE});
++  assign XrequantResultE =
++      {{(P.XLEN-8){XrequantByteE[7]}}, XrequantByteE};
++  assign ALUResultE = XqmacE ? XqmacResultE :
++                      XrequantE ? XrequantResultE : ALUBaseResultE;
+   // jalr sets the least significant bit of the target address to zero.  jal and branch targets are
+   // always even, so masking on JumpE alone is sufficient and leaves load/store addresses untouched.
+   assign IEUAdrE = {IEUAdrRawE[P.XLEN-1:1], IEUAdrRawE[0] & ~JumpE};
+diff --git a/src/ieu/ieu.sv b/src/ieu/ieu.sv
+index 75177e79c..a2f603434 100644
+--- a/src/ieu/ieu.sv
++++ b/src/ieu/ieu.sv
+@@ -98,9 +98,12 @@ module ieu import cvw::*;  #(parameter cvw_t P) (
+   logic [6:0] Funct7E;
+ 
+   // Forwarding signals
+-  logic [4:0] Rs1D, Rs2D;
++  logic [4:0] Rs1D, Rs2D, Rs3D;
+   logic [4:0] Rs2E;                                          // Source registers
+   logic [1:0] ForwardAE, ForwardBE;                          // Select signals for forwarding multiplexers
++  logic [1:0] ForwardCE;                                     // Forwarding for Xqmac8 accumulator
++  logic       XqmacE;                                        // Xqmac8 instruction in Execute
++  logic       XrequantE;                                     // Xrequant8 instruction in Execute
+   logic       RegWriteW;                                     // Register will be written in Writeback stage
+   logic       BranchSignedE;                                 // Branch does signed comparison on operands
+   logic       BMUActiveE;                                    // Bit manipulation instruction being executed
+@@ -109,19 +112,19 @@ module ieu import cvw::*;  #(parameter cvw_t P) (
+   controller #(P) c(
+     .clk, .reset, .StallD, .FlushD, .InstrD, .STATUS_FS, .ENVCFG_CBE, .ImmSrcD,
+     .IllegalIEUFPUInstrD, .IllegalBaseInstrD,
+-    .StructuralStallD, .LoadStallD, .StoreStallD, .Rs1D, .Rs2D,  .Rs2E,
++    .StructuralStallD, .LoadStallD, .StoreStallD, .Rs1D, .Rs2D, .Rs3D, .Rs2E,
+     .StallE, .FlushE, .FlagsE, .FWriteIntE,
+     .PCSrcE, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .ALUSelectE,
+     .Funct3E, .Funct7E, .IntDivE, .W64E, .UW64E, .SubArithE, .BranchD, .BranchE, .JumpD, .JumpE,
+-    .BranchSignedE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE, .MDUActiveE,
+-    .FCvtIntE, .ForwardAE, .ForwardBE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
++    .BranchSignedE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE, .MDUActiveE, .XqmacE, .XrequantE,
++    .FCvtIntE, .ForwardAE, .ForwardBE, .ForwardCE, .CMOpM, .IFUPrefetchE, .LSUPrefetchM,
+     .StallM, .FlushM, .MemRWE, .MemRWM, .CSRReadM, .CSRWriteM, .PrivilegedM, .AtomicM, .Funct3M,
+     .FlushDCacheM, .InstrValidM, .InstrValidE, .InstrValidD, .FWriteIntM,
+     .StallW, .FlushW, .RegWriteW, .IntDivW, .ResultSrcW, .CSRWriteFenceM, .InvalidateICacheM,
+     .RdW, .RdE, .RdM);
+ 
+   datapath #(P) dp(
+-    .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .W64E, .UW64E, .SubArithE,
++    .clk, .reset, .ImmSrcD, .InstrD, .Rs1D, .Rs2D, .Rs3D, .Rs2E, .StallE, .FlushE, .ForwardAE, .ForwardBE, .ForwardCE, .XqmacE, .XrequantE, .W64E, .UW64E, .SubArithE,
+     .Funct3E, .Funct7E, .ALUSrcAE, .ALUSrcBE, .ALUResultSrcE, .ALUSelectE, .JumpE, .BranchSignedE,
+     .PCE, .PCLinkE, .FlagsE, .IEUAdrE, .ForwardedSrcAE, .ForwardedSrcBE, .BSelectE, .ZBBSelectE, .BALUControlE, .BMUActiveE, .CZeroE,
+     .StallM, .FlushM, .FWriteIntM, .FIntResM, .SrcAM, .WriteDataM, .FCvtIntW,
+diff --git a/src/ieu/regfile.sv b/src/ieu/regfile.sv
+index db3b3b531..28012256c 100644
+--- a/src/ieu/regfile.sv
++++ b/src/ieu/regfile.sv
+@@ -31,17 +31,17 @@
+ module regfile #(parameter XLEN, E_SUPPORTED) (
+   input  logic             clk, reset,
+   input  logic             we3,                 // Write enable
+-  input  logic [4:0]       a1, a2, a3,          // Source registers to read (a1, a2), destination register to write (a3)
++  input  logic [4:0]       a1, a2, a3, a4,       // Source registers and destination register
+   input  logic [XLEN-1:0]  wd3,                 // Write data for port 3
+-  output logic [XLEN-1:0]  rd1, rd2);           // Read data for ports 1, 2
++  output logic [XLEN-1:0]  rd1, rd2, rd3);      // Read data for ports 1, 2, 3
+ 
+   localparam NUMREGS = E_SUPPORTED ? 16 : 32;   // only 16 registers in E mode
+ 
+   logic [XLEN-1:0] rf[NUMREGS-1:1];
+   integer i;
+ 
+-  // Three ported register file
+-  // Read two ports combinationally (a1/rd1, a2/rd2)
++  // Four ported register file
++  // Read three ports combinationally (a1/rd1, a2/rd2, a4/rd3)
+   // Write third port on rising edge of clock (a3/wd3/we3)
+   // Write occurs on falling edge of clock
+   // Register 0 hardwired to 0
+@@ -55,4 +55,5 @@ module regfile #(parameter XLEN, E_SUPPORTED) (
+ 
+   assign rd1 = (a1 != 0) ? rf[a1] : 0;
+   assign rd2 = (a2 != 0) ? rf[a2] : 0;
++  assign rd3 = (a4 != 0) ? rf[a4] : 0;
+ endmodule

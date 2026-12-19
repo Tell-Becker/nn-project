@@ -1,0 +1,27 @@
+{
+  "configuration": "attention_qk_X1",
+  "elf": "attention_qk_X1",
+  "function": "matrix_multiply_xqmac8_transposed",
+  "function_size_bytes": 172,
+  "work_units": 7451328,
+  "dynamic_instructions": 6408269,
+  "custom_instructions": 931416,
+  "work_units_per_instruction": 1.1627676678366654,
+  "instruction_mix": {
+    "loads": 1862837,
+    "stores": 116432,
+    "integer_alu": 2449144,
+    "multiply": 0,
+    "branch": 1048440,
+    "custom": 931416,
+    "other": 0
+  },
+  "compiler_flags": "-gdwarf-2 -march=rv64imc_zicsr -mabi=lp64 -mcmodel=medany -nostdlib -static -lm -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -DTOKENS=197 -DINPUT_FEATURES=64 -DOUTPUT_FEATURES=197 -DBATCHES=3 -DATTENTION_QK_BENCH -DUSE_XQMAC8",
+  "command": [
+    "/home/lwtb0/riscv/riscv-isa-sim/build/spike",
+    "-g",
+    "--isa=rv64imc_zicsr",
+    "--extension=xqmac",
+    "attention_qk_X1"
+  ]
+}

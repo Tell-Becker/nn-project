@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-19",
+  "benchmark": "synthetic 3 x (16 x 64 by 64 x 197) attention QK, Xqmac8",
+  "tool": "CV-Wally with Verilator 5.036",
+  "command": "python3 scripts/run_wally_cache_study.py attention-qk",
+  "base_config_sha256": "5f60087e19f5d0824fb32ba9ffcbaadd61a303c907d7e3d933472075dafffa01",
+  "elf_sha256": "47493507405468402e9af2cf9baff2761fe515deaaafbdfe532e04e2da094ed0",
+  "dcache_ways": 1,
+  "dcache_line_bytes": 64,
+  "icache": "disabled",
+  "measurement": "rdcycle and rdinstret around the kernel call",
+  "limitations": [
+    "The counter and call intervals include small boundary overhead.",
+    "The synthetic 16-query attention score kernel excludes preparation, K transposition, and output checking.",
+    "The cache state reflects preparation and reference computation before timing.",
+    "No cache area, full attention, full-model speedup, or model accuracy was measured."
+  ],
+  "results": [
+    {
+      "configuration": "nn_dcache1024_sync1_rv64imc",
+      "dcache_bytes": 1024,
+      "config_sha256": "52fa4d24fe485805902bd43cdd7cf724438f5db936e12ae5cc7f69d6335e17e2",
+      "cycles": 1934124,
+      "retired_instructions": 520519,
+      "checksum": -3009554,
+      "uart_sha256": "d50273eeb03dc51cb7efe5086f8840df94e26b8b474b96b8e8fea50a2e812f3d"
+    },
+    {
+      "configuration": "nn_dcache4096_sync1_rv64imc",
+      "dcache_bytes": 4096,
+      "config_sha256": "498c83ba1ce14b098d8569ac58c207e4c021a676c21b1a8c5c6301333456f0e1",
+      "cycles": 1834970,
+      "retired_instructions": 520519,
+      "checksum": -3009554,
+      "uart_sha256": "ce1f6f242961c83ceb0d24a43e9cb94e462fefdc8b37cd3749de50fcdb98cfc2"
+    }
+  ]
+}

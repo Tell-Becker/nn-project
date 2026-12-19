@@ -1,0 +1,19 @@
+{
+  "workload": "DeiT-Tiny layer 0 complete Transformer block",
+  "checkpoint": "facebook/deit-tiny-patch16-224",
+  "revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "input": "first of four synthetic calibration images",
+  "calibration": "block activation scales use all four images; attention projection output scales use the first image",
+  "tool": "Spike, RV64IMC_Zicsr, machine-mode minstret",
+  "command": "make -C src/test_mac checkpoint-block-test",
+  "region": "complete block including runtime packing and counter/call overhead; excludes checking and printing",
+  "configurations": {
+    "B1": {"retired_instructions": 736236086, "output_checksum": -3062695, "passed": true},
+    "X1": {"retired_instructions": 97755766, "output_checksum": -3062695, "passed": true},
+    "X2": {"retired_instructions": 93297869, "output_checksum": -3062695, "passed": true}
+  },
+  "output_values": 37824,
+  "float_block_mean_absolute_error": 0.03997509770214325,
+  "float_block_max_absolute_error": 0.2208380401134491,
+  "limitations": "Same-data numerical comparison, not held-out model accuracy; no complete-block Wally cycles or hardware cost."
+}

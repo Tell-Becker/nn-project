@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-19",
+  "workload": "DeiT-Tiny layer 0 complete Transformer block",
+  "checkpoint_revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "input": "first of four synthetic calibration images",
+  "tool": "Spike, RV64IMC_Zicsr, machine-mode minstret",
+  "command": "make -C src/test_mac profile-checkpoint-block-stages",
+  "measurement": "consecutive retired-instruction reads around each block stage",
+  "limitations": [
+    "Counts are ISA-level instructions, not CV-Wally cycles or stall measurements.",
+    "Stage instrumentation adds small counter and boundary overhead.",
+    "The fixture uses synthetic input and same-data calibration.",
+    "The block excludes full-model inference and output validation."
+  ],
+  "configurations": {
+    "B1": {
+      "elf_sha256": "db4ec38611c2c4e16ec1b43802118315feb0dbb0fe70704ca51d225b6f34b7d2",
+      "retired_instructions": 736236120,
+      "output_checksum": -3062695,
+      "passed": true,
+      "stages": {
+        "norm1": 1519871,
+        "qkv_scores": 209241490,
+        "softmax_value": 57433695,
+        "attention_output": 52362945,
+        "residual1": 927011,
+        "norm2": 1519087,
+        "mlp1": 206861457,
+        "gelu": 1210378,
+        "mlp2": 204233234,
+        "residual2": 926940
+      }
+    },
+    "X2": {
+      "elf_sha256": "e91c700322300166771e2dabb3246dbad2dd8b604d8de4817eaef49ab4c90a19",
+      "retired_instructions": 93297903,
+      "output_checksum": -3062695,
+      "passed": true,
+      "stages": {
+        "norm1": 1519871,
+        "qkv_scores": 25318472,
+        "softmax_value": 9851087,
+        "attention_output": 6169071,
+        "residual1": 927011,
+        "norm2": 1519087,
+        "mlp1": 23611699,
+        "gelu": 1210378,
+        "mlp2": 22244275,
+        "residual2": 926940
+      }
+    }
+  }
+}

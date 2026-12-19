@@ -70,14 +70,18 @@ The result is sign-extended to XLEN. `rs1` supplies the signed INT32 accumulator
 36:32, and signed INT8 zero point in bits 44:37; bits 63:45 are reserved zero.
 
 Encoding: R-type in custom-0 (opcode 0x0b), funct3 = 0, funct7 = 1. This is the
-software/Spike contract; CV-Wally RTL implementation and kernel integration are
-still pending.
+software/Spike contract. CV-Wally RTL implementation and functional tests are
+complete; both a synthetic INT8-output projection and an exported
+checkpoint-backed query fixture now use the instruction in Spike. The
+checkpoint fixture's output calibration uses the same synthetic-input sample;
+Wally B1/X1/X2 measurements passed, with X2 using 11.13x fewer kernel cycles
+than B1.
 
 5. Evaluation
 
-ISA level (Spike): total instructions, instruction mix, MACs per instruction, loads/stores per MAC, code size, how often the custom instructions are used. Done for B0, B1, X1, X2.
+ISA level (Spike): total instructions, instruction mix, MACs per instruction, loads/stores per MAC, code size, and custom-instruction use. B0/B1/X1 are profiled for the synthetic projection and attention Q.K^T. A synthetic INT8-output projection has incremental X1/X2 instruction and Wally cycle results for Xrequant8.
 
-Hardware level (CV-Wally RTL): cycle count and CPI for at least one kernel (probably a 197 x 192 x 192 projection or a smaller slice of it), Fmax or critical path, and area from Synopsys DC with SAED 32/28nm. Final number: speedup divided by area.
+Hardware level (CV-Wally RTL): the synthetic full-shape 197 x 192 x 192 projection and three-head attention Q.K^T have B1/X1 cycle results in a no-cache, single-cycle-memory RV64IMC-compatible configuration. The attention timing excludes K layout transposition. A complete block has Spike results but no Wally cycle results. Paired synthesis reports are exploratory; both miss timing and have unresolved warnings. The custom instruction logic is not configuration-gated, so area overhead needs a genuine pre-extension baseline or a reviewed feature gate; compare both under identical synthesis settings.
 
 Spike counts instructions, not cycles, so ISA-level gains and RTL cycle gains will be reported separately.
 
@@ -100,19 +104,21 @@ Xqmac8 C reference	host tests	done
 Xqmac8 in Spike	extension + test	done
 Xqmac8 in a tiny matrix kernel	3 x 8 by 8 x 4, compare with scalar B0/B1	done
 Profile a provisional projection-shaped kernel in Spike		done; shape not checkpoint-verified
-Select checkpoint and add real query-projection exporter		validated on synthetic bring-up inputs
+Select checkpoint and add real query-projection exporter		validated on synthetic bring-up inputs; B1/X1/X2 bare-metal Spike outputs verified
 Full model in C (B0/B1)		[todo]
 Xqmac8 in a provisional projection kernel (X1)	Spike correctness and instruction profile	done; model checkpoint not verified
 Xrequant8 software reference + Spike tests		done
 Xrequant8 in CV-Wally RTL + functional tests		done
-Xrequant8 in quantized kernel		[todo]
+Xrequant8 in quantized kernel		done in synthetic INT8-output projection; X1/X2 Spike and Wally comparisons pass
 Midterm report		[date]
 Xqmac8 in CV-Wally RTL functional test		done
 Xqmac8 in 16-token projection slice + cycle measurement		done; synthetic
-Full 197-token projection in CV-Wally		[todo]
+Full 197-token projection in CV-Wally		done; synthetic B1/X1 no-cache cycle results in docs/EXPERIMENTS.md
+Three-head attention Q.K^T operator		done; synthetic B0/B1/X1 Spike profiles and B1/X1 Wally cycles; K transposition excluded
 Synthesis		[todo]
 Extension		[todo]
 Final report		[todo]
+Final presentation		[draft created; add presenter/team details and review final evidence]
 
 The checkpoint-backed query-projection exporter has passed its host tests and
 one synthetic-input export. `scripts/export_deit_tiny_w8a8.py` exports layer 0's

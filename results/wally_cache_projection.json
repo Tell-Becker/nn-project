@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-19",
+  "benchmark": "synthetic 16 x 192 by 192 x 192 projection, Xqmac8",
+  "tool": "CV-Wally with Verilator 5.036",
+  "command": "python3 scripts/run_wally_cache_study.py projection",
+  "base_config_sha256": "5f60087e19f5d0824fb32ba9ffcbaadd61a303c907d7e3d933472075dafffa01",
+  "elf_sha256": "cacdf59ca91c7450793d28543c02be334fd6aa0e99555e02686a9731a8d2f0f3",
+  "dcache_ways": 1,
+  "dcache_line_bytes": 64,
+  "icache": "disabled",
+  "measurement": "rdcycle and rdinstret around the kernel call",
+  "limitations": [
+    "The counter and call intervals include small boundary overhead.",
+    "The synthetic 16-token projection excludes setup and output checking.",
+    "The cache state reflects preparation and reference computation before timing.",
+    "No cache area, full-model speedup, or model accuracy was measured."
+  ],
+  "results": [
+    {
+      "configuration": "nn_dcache1024_sync1_rv64imc",
+      "dcache_bytes": 1024,
+      "config_sha256": "52fa4d24fe485805902bd43cdd7cf724438f5db936e12ae5cc7f69d6335e17e2",
+      "cycles": 2144887,
+      "retired_instructions": 463996,
+      "checksum": 5882878,
+      "uart_sha256": "51f971117be898beb68e369b60961b0e58fa7396f6186da88eefbb040cdb6136"
+    },
+    {
+      "configuration": "nn_dcache4096_sync1_rv64imc",
+      "dcache_bytes": 4096,
+      "config_sha256": "498c83ba1ce14b098d8569ac58c207e4c021a676c21b1a8c5c6301333456f0e1",
+      "cycles": 2057681,
+      "retired_instructions": 463996,
+      "checksum": 5882878,
+      "uart_sha256": "ff7b0b67b1b5f1c275eda7ae036c853bf98d823c5d2aed30cda6e564a74e0241"
+    }
+  ]
+}
