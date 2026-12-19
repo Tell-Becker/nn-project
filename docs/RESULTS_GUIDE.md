@@ -1,8 +1,42 @@
 # Results and conclusions
 
 These are the measured results to use when preparing the report and talk.
-They do not establish full-model inference, model accuracy, or a validated
-physical hardware cost.
+They do not establish held-out model accuracy or a validated physical hardware
+cost.
+
+## What happened on the complete model?
+
+One checkpoint-backed INT8 DeiT-Tiny fixture ran from patch embedding through
+all 12 Transformer layers and the classifier in Spike. B1, X1, and X2 matched
+the integer reference and retired **9,051,399,371**, **1,207,189,925**, and
+**1,149,291,148** instructions respectively. X2 retired **7.88x fewer**
+instructions than B1. All selected class 549, as did the float checkpoint.
+
+The same synthetic image was used for calibration and evaluation; this is not
+held-out accuracy. Host-side image preprocessing and quantization, validation,
+and argmax are outside the measured regions. These are instructions, not
+Wally cycles or an end-to-end cycle speedup.
+
+A separate check calibrated on two synthetic images and evaluated a different
+synthetic image. B1, X1, and X2 again matched the integer reference, retiring
+9,052,029,197, 1,207,781,323, and 1,149,788,320 instructions respectively.
+The float and integer models both selected class 549; mean absolute logit
+error was 0.100385. One unlabeled synthetic image cannot establish accuracy.
+
+Two additional held-out synthetic images passed the X2 integer-reference
+checks. Across all three held-out images, integer and float top-1 predictions
+agree for **2 of 3**; for seed 20261100 the integer result is class 930 and
+the float result is class 549. This disagreement matters, but agreement on
+three unlabeled synthetic images is not classification accuracy. The three
+fixtures use the same calibration images and selected calibration captures
+were checked across all layers.
+
+The sequential layers now share a scratch workspace. With the same held-out
+fixture, X2 BSS fell from 17,142,496 to 1,533,672 bytes (91.05% fewer);
+B1/X1/X2 still passed. X2 retired the same 1,149,788,320 instructions; the
+rebuilt B1 retired 9,052,025,669. GNU `size` text includes read-only weights
+and test data; the BSS figure excludes stack, and the workspace is not
+reentrant. This is a test-binary memory measurement, not hardware area.
 
 ## What did the instructions improve?
 

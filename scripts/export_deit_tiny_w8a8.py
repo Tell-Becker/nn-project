@@ -19,7 +19,6 @@ from deit_tiny_quantization import (
 
 
 DEFAULT_CHECKPOINT = "facebook/deit-tiny-patch16-224"
-DEFAULT_OUTPUT = Path("build/deit_tiny_layer0_query_w8a8.npz")
 
 
 def json_safe(value):
@@ -71,10 +70,45 @@ def load_images(image_paths, synthetic_count, seed):
     return images
 
 
-def capture_projection_inputs(model, processor, images, torch, projection_name):
-    base_model = model.base_model
+def add_evaluation_arguments(parser):
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--evaluation-image", help="Image excluded from calibration.")
+    group.add_argument("--evaluation-seed", type=int,
+                       help="Synthetic evaluation seed excluded from calibration.")
+
+
+def image_source(item):
+    return {key: item[key] for key in ("source", "sha256", "synthetic")}
+
+
+def load_evaluation_images(image_paths, synthetic_count, seed,
+                           evaluation_image=None, evaluation_seed=None):
+    if evaluation_image is not None and evaluation_seed is not None:
+        raise ValueError("choose only one evaluation image or seed")
+    calibration = load_images(image_paths, synthetic_count, seed)
+    if not calibration:
+        raise ValueError("at least one calibration image is required")
+    if evaluation_image is None and evaluation_seed is None:
+        return calibration, len(calibration), 0
+    evaluation = (load_images([evaluation_image], 1, seed)[0] if evaluation_image is not None
+                  else load_images([], 1, evaluation_seed)[0])
+    pixels = (evaluation["image"].size, evaluation["image"].tobytes())
+    if any((item["image"].size, item["image"].tobytes()) == pixels for item in calibration):
+        raise ValueError("evaluation image duplicates a calibration image")
+    return calibration + [evaluation], len(calibration), len(calibration)
+
+
+def select_encoder_layer(model, layer_index):
+    layers = model.base_model.encoder.layer
+    if layer_index < 0 or layer_index >= len(layers):
+        raise ValueError(f"layer index {layer_index} is outside 0..{len(layers) - 1}")
+    return layers[layer_index]
+
+
+def capture_projection_inputs(model, processor, images, torch, projection_name,
+                              layer_index=0):
     try:
-        layer = base_model.encoder.layer[0]
+        layer = select_encoder_layer(model, layer_index)
         if projection_name == "attention_output":
             projection = layer.attention.output.dense
         else:
@@ -118,7 +152,9 @@ def export_fixture(args):
             "Install scripts/requirements-model-export.txt to export a checkpoint."
         ) from error
 
-    images = load_images(args.image, args.synthetic_images, args.seed)
+    images, calibration_count, evaluation_index = load_evaluation_images(
+        args.image, args.synthetic_images, args.seed, args.evaluation_image,
+        args.evaluation_seed)
     model = AutoModelForImageClassification.from_pretrained(
         args.checkpoint, revision=args.revision
     )
@@ -133,17 +169,18 @@ def export_fixture(args):
         args.checkpoint, revision=resolved_revision
     )
     projection, captured_inputs, captured_outputs = capture_projection_inputs(
-        model, processor, images, torch, args.projection
+        model, processor, images, torch, args.projection, args.layer
     )
 
     calibration = np.concatenate(
-        [value.reshape(-1, value.shape[-1]) for value in captured_inputs], axis=0
+        [value.reshape(-1, value.shape[-1])
+         for value in captured_inputs[:calibration_count]], axis=0
     ).astype(np.float32)
     input_q, input_scale, input_zero_point = quantize_asymmetric_int8(calibration)
     del input_q
 
     weight = projection.weight.detach().cpu().numpy().astype(np.float32)
-    test_input = captured_inputs[0][0].astype(np.float32)
+    test_input = captured_inputs[evaluation_index][0].astype(np.float32)
     if weight.shape != (192, 192) or test_input.shape != (197, 192):
         raise ValueError(
             "checkpoint projection shape differs from the expected DeiT-Tiny "
@@ -186,7 +223,7 @@ def export_fixture(args):
     output_quantized = quantized_linear_to_float(
         accumulators, input_scale, weight_scales
     )
-    output_float = captured_outputs[0][0].astype(np.float32)
+    output_float = captured_outputs[evaluation_index][0].astype(np.float32)
     error = np.abs(output_quantized - output_float)
 
     from transformers import __version__ as transformers_version
@@ -196,9 +233,9 @@ def export_fixture(args):
         "checkpoint_revision": resolved_revision,
         "model_type": model.config.model_type,
         "operator": (
-            "deit.encoder.layer.0.attention.output.dense"
+            f"deit.encoder.layer.{args.layer}.attention.output.dense"
             if args.projection == "attention_output"
-            else f"deit.encoder.layer.0.attention.attention.{args.projection}"
+            else f"deit.encoder.layer.{args.layer}.attention.attention.{args.projection}"
         ),
         "operator_shape": {
             "tokens": int(test_input.shape[0]),
@@ -217,18 +254,13 @@ def export_fixture(args):
             ),
         },
         "activation_calibration": {
-            "image_count": len(images),
-            "pixel_inputs_synthetic": all(item["synthetic"] for item in images),
-            "sources": [
-                {
-                    "source": item["source"],
-                    "sha256": item["sha256"],
-                    "synthetic": item["synthetic"],
-                }
-                for item in images
-            ],
-            "method": f"min/max over captured layer-0 {args.projection} inputs",
+            "image_count": calibration_count,
+            "pixel_inputs_synthetic": all(item["synthetic"] for item in images[:calibration_count]),
+            "sources": [image_source(item) for item in images[:calibration_count]],
+            "method": f"min/max over captured layer-{args.layer} {args.projection} inputs",
         },
+        "evaluation_source": (image_source(images[evaluation_index])
+                              if evaluation_index else None),
         "preprocessing": json_safe(processor.to_dict()),
         "input_scale": float(input_scale),
         "input_zero_point": int(input_zero_point),
@@ -241,7 +273,7 @@ def export_fixture(args):
         "maximum_absolute_output_error": float(error.max()),
         "mean_absolute_output_error": float(error.mean()),
         "reference": (
-            f"Original checkpoint {args.projection} projection on the first fixture input"
+            f"Original checkpoint {args.projection} projection on the evaluation input"
         ),
         "runtime": {
             "torch": torch.__version__,
@@ -254,6 +286,10 @@ def export_fixture(args):
 
     output_path = args.output
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    extra = {}
+    if evaluation_index:
+        extra["output_calibration"] = np.stack(
+            [value[0].astype(np.float32) for value in captured_outputs[:calibration_count]])
     np.savez_compressed(
         output_path,
         input_q=test_input_q,
@@ -268,6 +304,7 @@ def export_fixture(args):
         output_quantized=output_quantized,
         output_float_reference=output_float,
         metadata_json=np.asarray(metadata_json),
+        **extra,
     )
     output_path.with_suffix(".json").write_text(metadata_json, encoding="utf-8")
     print(
@@ -303,13 +340,15 @@ def parse_args():
         help="Number of deterministic synthetic images when --image is omitted.",
     )
     parser.add_argument("--seed", type=int, default=20261017)
+    add_evaluation_arguments(parser)
+    parser.add_argument("--layer", type=int, default=0,
+                        help="Zero-based encoder layer index.")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.output is None:
-        args.output = (
-            DEFAULT_OUTPUT if args.projection == "query"
-            else Path(f"build/deit_tiny_layer0_{args.projection}_w8a8.npz")
-        )
+        args.output = Path(f"build/deit_tiny_layer{args.layer}_{args.projection}_w8a8.npz")
+    if args.layer < 0:
+        parser.error("--layer must be non-negative")
     if args.synthetic_images < 1:
         parser.error("--synthetic-images must be positive")
     if args.output.suffix.lower() != ".npz":

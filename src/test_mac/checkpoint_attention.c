@@ -1,16 +1,25 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#if defined(BLOCK_RUNTIME)
+#include "encoder_workspace.h"
+#else
 #define TOKENS 197
 #define FEATURES 192
 #define HEADS 3
 #define HEAD_WIDTH (FEATURES / HEADS)
 #define PADDED_TOKENS (((TOKENS + 7) / 8) * 8)
+#endif
 #include "quantized_projection_kernel.h"
 #include "attention_fixture.h"
 
+#if defined(BLOCK_RUNTIME)
+#define attention_input encoder_attention_input
+#endif
+
 _Static_assert(HEAD_WIDTH % 8 == 0, "attention rows must be 8-byte aligned");
 
+#if !defined(BLOCK_RUNTIME)
 static int8_t projections[HEADS][TOKENS * FEATURES] __attribute__((aligned(8)));
 static int8_t packed_keys[HEADS][TOKENS][HEAD_WIDTH] __attribute__((aligned(8)));
 static int32_t key_sums[HEADS][TOKENS];
@@ -20,6 +29,7 @@ static int8_t packed_values[HEADS][HEAD_WIDTH][PADDED_TOKENS] __attribute__((ali
 static int8_t context[TOKENS * FEATURES];
 static int8_t output_input[TOKENS * FEATURES] __attribute__((aligned(8)));
 static int8_t attention_output[TOKENS * FEATURES];
+#endif
 
 struct projection_data {
     const int8_t *weights;

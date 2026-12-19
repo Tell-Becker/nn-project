@@ -8,11 +8,12 @@ DeiT-Tiny-shaped workload on a bare-metal RV64IMC processor.
 - **C workload and tests:** Bare-metal C tests cover the custom instruction,
   small matrix multiplication, a synthetic `197 x 192 x 192` projection, and a
   three-head pre-softmax attention Q.K^T operator. The exported checkpoint
-  query projection and one complete checkpoint-backed Transformer block have
-  B1/X1/X2 Spike tests. Full DeiT-Tiny inference is not implemented.
+  query projection, complete Transformer block, and complete checkpoint-backed
+  model fixture have B1/X1/X2 Spike tests.
 - **Quantization script:** `scripts/export_deit_tiny_w8a8.py` exports a
   checkpoint-backed query, key, value, or attention output projection. These are separate
-  fixtures; it does not convert the full model for bare-metal inference.
+  fixtures; the full-model bring-up scripts combine these with the remaining
+  checkpoint parameters.
 - **Custom instruction:** `spike/xqmac8.cc` implements Xqmac8 in Spike. The
   instruction adds eight signed INT8 products to a 64-bit accumulator.
 - **CV-Wally RTL:** `rtl/cvw-xqmac8.patch` packages the RTL, Wally instruction
@@ -251,6 +252,146 @@ and calibrates on the evaluation data. It is not a classification-accuracy
 measurement or full-model inference. Generated files and the optional
 validation log remain under ignored `build/checkpoint-block/`.
 
+### Preparing another encoder layer
+
+The exporters also accept `--layer` for independent bring-up of other encoder
+layers. The default remains layer 0. For example, the following uses one
+synthetic calibration image and keeps the new outputs separate:
+
+```sh
+revision=b3428f18dcc7b543470d07f14b4a4157815d1880
+for projection in query key value attention_output; do
+  .venv/bin/python scripts/export_deit_tiny_w8a8.py --revision "$revision" \
+    --layer 1 --projection "$projection" --synthetic-images 1 \
+    --output "build/full-model-bringup/layer1_${projection}.npz"
+done
+.venv/bin/python scripts/export_deit_tiny_block.py --revision "$revision" \
+  --layer 1 --synthetic-images 1 --output build/full-model-bringup/layer1_block.npz
+make -C src/test_mac checkpoint-block-test \
+  BLOCK_DIR=../../build/full-model-bringup/layer1-run \
+  BLOCK_FIXTURE=../../build/full-model-bringup/layer1_block.npz \
+  ATTENTION_QUERY_FIXTURE=../../build/full-model-bringup/layer1_query.npz \
+  ATTENTION_KEY_FIXTURE=../../build/full-model-bringup/layer1_key.npz \
+  ATTENTION_VALUE_FIXTURE=../../build/full-model-bringup/layer1_value.npz \
+  ATTENTION_OUTPUT_FIXTURE=../../build/full-model-bringup/layer1_attention_output.npz
+```
+
+Fixture preparation rejects projections from another layer. This independent
+layer-1 test starts from a captured float-model input, not a model chain.
+
+To check a two-block integer-reference chain, export matching layer-0 fixtures
+with the same revision, seed, and image count, then build both blocks in
+separate directories:
+
+```sh
+for projection in query key value attention_output; do
+  .venv/bin/python scripts/export_deit_tiny_w8a8.py --revision "$revision" \
+    --layer 0 --projection "$projection" --synthetic-images 1 \
+    --output "build/full-model-bringup/chain_layer0_${projection}.npz"
+done
+.venv/bin/python scripts/export_deit_tiny_block.py --revision "$revision" \
+  --layer 0 --synthetic-images 1 --output build/full-model-bringup/chain_layer0_block.npz
+make -C src/test_mac checkpoint-block-test \
+  BLOCK_DIR=../../build/full-model-bringup/chain-layer0 \
+  BLOCK_FIXTURE=../../build/full-model-bringup/chain_layer0_block.npz \
+  ATTENTION_QUERY_FIXTURE=../../build/full-model-bringup/chain_layer0_query.npz \
+  ATTENTION_KEY_FIXTURE=../../build/full-model-bringup/chain_layer0_key.npz \
+  ATTENTION_VALUE_FIXTURE=../../build/full-model-bringup/chain_layer0_value.npz \
+  ATTENTION_OUTPUT_FIXTURE=../../build/full-model-bringup/chain_layer0_attention_output.npz
+make -C src/test_mac checkpoint-block-test \
+  BLOCK_DIR=../../build/full-model-bringup/chain-layer1 \
+  BLOCK_FIXTURE=../../build/full-model-bringup/layer1_block.npz \
+  BLOCK_PREVIOUS_OUTPUT=../../build/full-model-bringup/chain-layer0/block_output.npz \
+  ATTENTION_QUERY_FIXTURE=../../build/full-model-bringup/layer1_query.npz \
+  ATTENTION_KEY_FIXTURE=../../build/full-model-bringup/layer1_key.npz \
+  ATTENTION_VALUE_FIXTURE=../../build/full-model-bringup/layer1_value.npz \
+  ATTENTION_OUTPUT_FIXTURE=../../build/full-model-bringup/layer1_attention_output.npz
+```
+
+Fixture preparation requantizes the first output to the next layer's input
+scale and checks checkpoint, image, preprocessing, and layer identity. B1,
+X1, and X2 are checked against the generated reference for each block.
+
+This is not one running two-block executable: the transfer and requantization
+occur offline between separately run fixtures. Neither test runs full
+inference, and the same image is used for calibration and evaluation.
+
+### Full-model Spike fixture
+
+The full-model fixture runs integer patch embedding, all 12 Transformer
+blocks, final LayerNorm, and the 1,000-class classifier in one RV64 program.
+Each layer is checked against an independently generated integer reference.
+Image preprocessing, calibration, and INT8 patch generation are performed on
+the host. The generated binary embeds one evaluation image and is not a
+general-purpose dynamic-image inference binary.
+
+With the checkpoint and tools installed, run from the project root:
+
+```sh
+.venv/bin/python scripts/run_encoder_bringup.py --output-dir build/encoder-captures
+.venv/bin/python scripts/run_full_model_bringup.py \
+  --captures-dir build/encoder-captures --output-dir build/full-model
+make -C src/test_mac checkpoint-model-test \
+  ENCODER_DIR=../../build/full-model ENCODER_BUILD_DIR=../../build/full-model/b1 \
+  ENCODER_DEFINES=-DUSE_SCALAR_MAC
+make -C src/test_mac checkpoint-model-test \
+  ENCODER_DIR=../../build/full-model ENCODER_BUILD_DIR=../../build/full-model/x1 \
+  ENCODER_DEFINES=
+```
+
+The Python commands require new output directories and default to one
+synthetic calibration image. To use image files, pass the same repeated
+`--image path` options to both commands. The first calibration image is also
+the evaluation image; this is not held-out accuracy. Keep build directories
+separate for each compiler variant so Make cannot reuse objects built with
+different flags.
+
+For the default image, B1/X1/X2 retired 9,051,399,371 / 1,207,189,925 /
+1,149,291,148 instructions and matched the integer reference. All selected
+class 549, as did the float checkpoint. Mean absolute logit error was
+0.096870. The counter regions exclude preprocessing, fixture generation,
+validation, argmax, and printing; no full-model Wally cycles were measured.
+The encoder reuses one scratch workspace across sequential layers; it is not
+reentrant and concurrent invocations must not share it. For the held-out X2
+fixture, `riscv64-unknown-elf-size` reports 1,533,672 BSS bytes, down from
+17,142,496 before sharing. Text, data and BSS total 8,190,672 bytes (text
+includes read-only weights, image data and expected results). These static
+section totals exclude stack, linker gaps, debug sections and host memory.
+The original same-data instruction counts above predate workspace sharing.
+
+To keep evaluation separate, use identical split options on both Python
+commands, for example:
+
+```sh
+.venv/bin/python scripts/run_encoder_bringup.py \
+  --synthetic-images 2 --seed 20261017 --evaluation-seed 20261099 \
+  --output-dir build/encoder-heldout
+.venv/bin/python scripts/run_full_model_bringup.py \
+  --synthetic-images 2 --seed 20261017 --evaluation-seed 20261099 \
+  --captures-dir build/encoder-heldout --output-dir build/model-heldout
+```
+
+Alternatively, pass calibration images with repeated `--image` options and
+one distinct `--evaluation-image` to both commands. Duplicate decoded image
+pixels are rejected. Calibration captures determine the activation scales;
+the separate image is used only for evaluation. This remains an image-specific
+fixture, and a single synthetic evaluation image is not dataset accuracy.
+
+For several distinct held-out inputs, the batch runner generates and checks
+one X2 model fixture per image and writes per-case logs and `summary.json`:
+
+```sh
+.venv/bin/python scripts/run_full_model_evaluation.py \
+  --output-dir build/model-evaluation --synthetic-images 2 --seed 20261017 \
+  --evaluation-seed 20261100 --evaluation-seed 20261101
+```
+
+For image files, use repeated `--image` calibration paths and repeated
+`--evaluation-image` paths instead. Evaluation pixels must differ from every
+calibration and other evaluation image. This is still one separately generated
+binary per evaluation image, not a dynamic-image runtime. Float/integer top-1
+agreement without ground-truth labels is not classification accuracy.
+
 ## Final evaluation: EDA scope and Docker
 
 The course project requires a representative CV-Wally kernel evaluation and
@@ -260,8 +401,8 @@ minimum evaluation coverage is one microbenchmark, two major model operators,
 and either full-model inference or one complete Transformer/CNN block.
 Full-model inference is strongly preferred, but the complete-block option
 keeps the scope bounded. The full-shape projection and attention Q.K^T have
-synthetic Wally cycle results, and one complete block has Spike results.
-Full-model inference and complete-block Wally cycles remain unmeasured. The
+synthetic Wally cycle results; the full-model fixture has Spike results.
+Full-model and complete-block Wally cycles remain unmeasured. The
 separate 16-token cycle result is a smaller projection slice.
 
 The workstation tutorial's Design Compiler example uses

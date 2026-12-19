@@ -40,6 +40,12 @@ ATTENTION_VALUE_FIXTURE ?= ../../build/deit_tiny_layer0_value_w8a8.npz
 ATTENTION_OUTPUT_FIXTURE ?= ../../build/deit_tiny_layer0_attention_output_w8a8.npz
 BLOCK_DIR = ../../build/checkpoint-block
 BLOCK_FIXTURE ?= ../../build/deit_tiny_layer0_block.npz
+BLOCK_PREVIOUS_OUTPUT ?=
+ENCODER_DIR ?= ../../build/checkpoint-encoder
+ENCODER_BUILD_DIR ?= $(ENCODER_DIR)
+ENCODER_LAYERS ?= 0 1 2 3 4 5 6 7 8 9 10 11
+ENCODER_DEFINES ?= -DUSE_XREQUANT8
+ENCODER_OBJECTS = $(foreach layer,$(ENCODER_LAYERS),$(ENCODER_BUILD_DIR)/layer$(layer)/block.o)
 
 all: $(TARGET) $(TARGET)_B1 $(TARGET).objdump $(TARGET)_B1.objdump
 
@@ -453,7 +459,7 @@ custom_isa_ref_test: custom_isa_ref_test.c custom_isa.h custom_isa_ref.h Makefil
 
 .PHONY: checkpoint-block-test profile-checkpoint-block-stages
 
-$(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h &: $(BLOCK_FIXTURE) $(ATTENTION_QUERY_FIXTURE) \
+$(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h $(BLOCK_DIR)/block_output.npz &: $(BLOCK_FIXTURE) $(BLOCK_PREVIOUS_OUTPUT) $(ATTENTION_QUERY_FIXTURE) \
 		$(ATTENTION_KEY_FIXTURE) $(ATTENTION_VALUE_FIXTURE) $(ATTENTION_OUTPUT_FIXTURE) \
 		../../scripts/prepare_block_baremetal.py ../../scripts/block_integer.py \
 		../../scripts/prepare_attention_baremetal.py \
@@ -461,34 +467,35 @@ $(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h &: $(BLOCK_FIXTURE
 	$(PYTHON) ../../scripts/prepare_block_baremetal.py \
 		--block "$(BLOCK_FIXTURE)" --query "$(ATTENTION_QUERY_FIXTURE)" \
 		--key "$(ATTENTION_KEY_FIXTURE)" --value "$(ATTENTION_VALUE_FIXTURE)" \
-		--attention-output "$(ATTENTION_OUTPUT_FIXTURE)" --output-dir "$(BLOCK_DIR)"
+		--attention-output "$(ATTENTION_OUTPUT_FIXTURE)" --output-dir "$(BLOCK_DIR)" \
+		$(if $(BLOCK_PREVIOUS_OUTPUT),--previous-output "$(BLOCK_PREVIOUS_OUTPUT)")
 
-$(BLOCK_DIR)/block_B1: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h \
+$(BLOCK_DIR)/block_B1: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h block_fixedpoint.h \
 		custom_isa.h custom_isa_ref.h $(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h \
 		../common/crt.S ../common/syscalls.c ../common/test.ld Makefile
 	$(RISCV_CC) $(CFLAGS_B1) -DUSE_SCALAR_MAC -I$(BLOCK_DIR) -I../common \
 		-T../common/test.ld -o $@ $< ../common/crt.S ../common/syscalls.c
 
-$(BLOCK_DIR)/block_X1: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h \
+$(BLOCK_DIR)/block_X1: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h block_fixedpoint.h \
 		custom_isa.h custom_isa_ref.h $(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h \
 		../common/crt.S ../common/syscalls.c ../common/test.ld Makefile
 	$(RISCV_CC) $(CFLAGS_B1) -I$(BLOCK_DIR) -I../common \
 		-T../common/test.ld -o $@ $< ../common/crt.S ../common/syscalls.c
 
-$(BLOCK_DIR)/block_X2: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h \
+$(BLOCK_DIR)/block_X2: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h block_fixedpoint.h \
 		custom_isa.h custom_isa_ref.h $(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h \
 		../common/crt.S ../common/syscalls.c ../common/test.ld Makefile
 	$(RISCV_CC) $(CFLAGS_B1) -DUSE_XREQUANT8 -I$(BLOCK_DIR) -I../common \
 		-T../common/test.ld -o $@ $< ../common/crt.S ../common/syscalls.c
 
-$(BLOCK_DIR)/block_stages_B1: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h \
+$(BLOCK_DIR)/block_stages_B1: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h block_fixedpoint.h \
 		custom_isa.h custom_isa_ref.h $(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h \
 		../common/crt.S ../common/syscalls.c ../common/test.ld Makefile
 	$(RISCV_CC) $(CFLAGS_B1) -DUSE_SCALAR_MAC -DPROFILE_BLOCK_STAGES \
 		-I$(BLOCK_DIR) -I../common -T../common/test.ld -o $@ $< \
 		../common/crt.S ../common/syscalls.c
 
-$(BLOCK_DIR)/block_stages_X2: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h \
+$(BLOCK_DIR)/block_stages_X2: checkpoint_block.c checkpoint_attention.c quantized_projection_kernel.h block_fixedpoint.h \
 		custom_isa.h custom_isa_ref.h $(BLOCK_DIR)/block_fixture.h $(BLOCK_DIR)/attention_fixture.h \
 		../common/crt.S ../common/syscalls.c ../common/test.ld Makefile
 	$(RISCV_CC) $(CFLAGS_B1) -DUSE_XREQUANT8 -DPROFILE_BLOCK_STAGES \
@@ -506,6 +513,52 @@ checkpoint-block-test: $(BLOCK_DIR)/block_B1 $(BLOCK_DIR)/block_X1 $(BLOCK_DIR)/
 		$(SPIKE) --isa=rv64imc_zicsr --extension=xqmac $(BLOCK_DIR)/block_X1
 	LD_LIBRARY_PATH="$(SPIKE_LIBDIR):$${LD_LIBRARY_PATH:-}" \
 		$(SPIKE) --isa=rv64imc_zicsr --extension=xqmac $(BLOCK_DIR)/block_X2
+
+.PHONY: checkpoint-encoder-test
+$(ENCODER_BUILD_DIR)/layer%/block.o: checkpoint_block.c checkpoint_attention.c \
+		quantized_projection_kernel.h custom_isa.h custom_isa_ref.h block_fixedpoint.h encoder_workspace.h \
+		$(ENCODER_DIR)/layer%/block_fixture.h $(ENCODER_DIR)/layer%/attention_fixture.h Makefile
+	mkdir -p $(@D)
+	$(RISCV_CC) $(CFLAGS_B1) $(ENCODER_DEFINES) -DBLOCK_RUNTIME=encoder_layer_$* \
+		-I$(ENCODER_DIR)/layer$* -I../common -c -o $@ $<
+
+$(ENCODER_BUILD_DIR)/encoder: checkpoint_encoder.c $(ENCODER_DIR)/encoder_fixture.h \
+		$(ENCODER_OBJECTS) encoder_workspace.c encoder_workspace.h custom_isa.h custom_isa_ref.h ../common/crt.S \
+		../common/syscalls.c ../common/test.ld Makefile
+	$(RISCV_CC) $(CFLAGS_B1) $(ENCODER_DEFINES) -I$(ENCODER_DIR) -I../common \
+		-T../common/test.ld -o $@ $< encoder_workspace.c $(ENCODER_OBJECTS) ../common/crt.S ../common/syscalls.c
+
+checkpoint-encoder-test: $(ENCODER_BUILD_DIR)/encoder
+	LD_LIBRARY_PATH="$(SPIKE_LIBDIR):$${LD_LIBRARY_PATH:-}" \
+		$(SPIKE) --isa=rv64imc_zicsr --extension=xqmac $(ENCODER_BUILD_DIR)/encoder
+
+.PHONY: checkpoint-model-input-test
+$(ENCODER_BUILD_DIR)/model-input-test: checkpoint_model_input_test.c checkpoint_model_input.c \
+		$(ENCODER_DIR)/model_input_fixture.h block_fixedpoint.h \
+		quantized_projection_kernel.h custom_isa.h custom_isa_ref.h ../common/crt.S \
+		../common/syscalls.c ../common/test.ld Makefile
+	mkdir -p $(@D)
+	$(RISCV_CC) $(CFLAGS_B1) $(ENCODER_DEFINES) -I$(ENCODER_DIR) -I../common \
+		-T../common/test.ld -o $@ checkpoint_model_input_test.c checkpoint_model_input.c \
+		../common/crt.S ../common/syscalls.c
+
+checkpoint-model-input-test: $(ENCODER_BUILD_DIR)/model-input-test
+	LD_LIBRARY_PATH="$(SPIKE_LIBDIR):$${LD_LIBRARY_PATH:-}" \
+		$(SPIKE) --isa=rv64imc_zicsr --extension=xqmac $(ENCODER_BUILD_DIR)/model-input-test
+
+.PHONY: checkpoint-model-test
+$(ENCODER_BUILD_DIR)/model: checkpoint_encoder.c checkpoint_model_input.c checkpoint_model_head.c \
+		$(ENCODER_DIR)/encoder_fixture.h $(ENCODER_DIR)/model_input_fixture.h \
+		$(ENCODER_DIR)/model_head_fixture.h $(ENCODER_OBJECTS) block_fixedpoint.h encoder_workspace.c encoder_workspace.h \
+		quantized_projection_kernel.h custom_isa.h custom_isa_ref.h ../common/crt.S \
+		../common/syscalls.c ../common/test.ld Makefile
+	$(RISCV_CC) $(CFLAGS_B1) $(ENCODER_DEFINES) -DFULL_MODEL -I$(ENCODER_DIR) -I../common \
+		-T../common/test.ld -o $@ checkpoint_encoder.c checkpoint_model_input.c \
+		checkpoint_model_head.c encoder_workspace.c $(ENCODER_OBJECTS) ../common/crt.S ../common/syscalls.c
+
+checkpoint-model-test: $(ENCODER_BUILD_DIR)/model
+	LD_LIBRARY_PATH="$(SPIKE_LIBDIR):$${LD_LIBRARY_PATH:-}" \
+		$(SPIKE) --isa=rv64imc_zicsr --extension=xqmac $(ENCODER_BUILD_DIR)/model
 
 $(TARGET): $(SOURCES) Makefile
 	$(RISCV_CC) $(CFLAGS_B0) -T../common/test.ld -I../common -o $@ $(SOURCES)

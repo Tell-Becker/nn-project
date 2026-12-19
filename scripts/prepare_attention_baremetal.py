@@ -114,11 +114,11 @@ def requantize_context(context, source_scale, source_zero_point,
     return np.clip(result, -128, 127).astype(np.int8), multiplier, shift
 
 
-def load_output_fixture(path, identity):
+def load_output_fixture(path, identity, layer_index=0):
     with np.load(path, allow_pickle=False) as archive:
         arrays = {key: archive[key] for key in archive.files}
     metadata = json.loads(str(arrays["metadata_json"]))
-    if metadata["operator"] != "deit.encoder.layer.0.attention.output.dense":
+    if metadata["operator"] != f"deit.encoder.layer.{layer_index}.attention.output.dense":
         raise ValueError(f"{path}: expected attention output projection")
     output_identity = (
         metadata["checkpoint"], metadata["checkpoint_revision"],
@@ -126,11 +126,13 @@ def load_output_fixture(path, identity):
     )
     if output_identity != identity[:4]:
         raise ValueError(f"{path}: checkpoint, preprocessing, or calibration inputs differ")
+    if metadata.get("evaluation_source") != (identity[6] if len(identity) > 6 else None):
+        raise ValueError(f"{path}: evaluation input differs")
     build_fixture(arrays)
     return arrays
 
 
-def load_fixtures(paths):
+def load_fixtures(paths, layer_index=0):
     if len(paths) != 3:
         raise ValueError("expected query, key, and value fixtures")
     fixtures = []
@@ -144,8 +146,9 @@ def load_fixtures(paths):
                 metadata["activation_calibration"]["sources"],
                 metadata["preprocessing"],
                 float(arrays["input_scale"]), int(arrays["input_zero_point"]),
+                metadata.get("evaluation_source"),
             )
-        expected_operator = f"deit.encoder.layer.0.attention.attention.{name}"
+        expected_operator = f"deit.encoder.layer.{layer_index}.attention.attention.{name}"
         if metadata["operator"] != expected_operator:
             raise ValueError(f"{path}: expected operator {expected_operator}")
         if common is not None and (

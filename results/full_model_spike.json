@@ -1,0 +1,18 @@
+{
+  "workload": "Checkpoint-backed DeiT-Tiny INT8 model fixture, patch embedding through classifier",
+  "checkpoint": "facebook/deit-tiny-patch16-224",
+  "revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "input": "one synthetic RGB image, seed 20261017, also used for calibration",
+  "input_sha256": "733339bbe8f6ec5d7669067a63f1e0601359e1cea0dd341514b8cf1600259110",
+  "tool": "Spike, RV64IMC_Zicsr, machine-mode minstret",
+  "region": "Sum of measured patch embedding, 12 encoder layers with inter-layer requantization, and final LayerNorm/classifier regions, including counter/call and buffer-copy overhead; excludes host image preprocessing, calibration, fixture loading, validation, argmax and printing",
+  "configurations": {
+    "B1": {"retired_instructions": 9051399371, "logits_checksum": -14620, "top1": 549, "passed": true},
+    "X1": {"retired_instructions": 1207189925, "logits_checksum": -14620, "top1": 549, "passed": true},
+    "X2": {"retired_instructions": 1149291148, "logits_checksum": -14620, "top1": 549, "passed": true}
+  },
+  "float_checkpoint_top1": 549,
+  "mean_absolute_logit_error": 0.09686963702738285,
+  "max_absolute_logit_error": 0.4398950766772032,
+  "limitations": "One same-data synthetic fixture, not held-out classification accuracy or a reusable dynamic-image binary. The host preprocesses and quantizes image patches. No full-model Wally cycles or validated hardware cost."
+}

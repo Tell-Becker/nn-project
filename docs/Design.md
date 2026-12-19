@@ -105,7 +105,7 @@ Xqmac8 in Spike	extension + test	done
 Xqmac8 in a tiny matrix kernel	3 x 8 by 8 x 4, compare with scalar B0/B1	done
 Profile a provisional projection-shaped kernel in Spike		done; shape not checkpoint-verified
 Select checkpoint and add real query-projection exporter		validated on synthetic bring-up inputs; B1/X1/X2 bare-metal Spike outputs verified
-Full model in C (B0/B1)		[todo]
+Full model in C (B1/X1/X2)		one checkpoint-backed synthetic fixture passed in Spike; no held-out accuracy or Wally full-model cycles
 Xqmac8 in a provisional projection kernel (X1)	Spike correctness and instruction profile	done; model checkpoint not verified
 Xrequant8 software reference + Spike tests		done
 Xrequant8 in CV-Wally RTL + functional tests		done

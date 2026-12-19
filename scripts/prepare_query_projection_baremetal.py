@@ -51,7 +51,20 @@ def build_fixture(arrays):
     if not np.array_equal(accumulators, arrays["accumulators"]):
         raise ValueError("fixture accumulators do not match inputs, weights and bias")
 
-    _, output_scale, output_zero_point = quantize_asymmetric_int8(reference)
+    if "metadata_json" in arrays:
+        metadata = json.loads(str(arrays["metadata_json"]))
+        if metadata.get("evaluation_source") is not None:
+            if "output_calibration" not in arrays:
+                raise ValueError("held-out fixture requires separate output calibration")
+            count = len(metadata["activation_calibration"]["sources"])
+            if arrays["output_calibration"].ndim != 3 or arrays["output_calibration"].shape[0] != count:
+                raise ValueError("projection calibration capture count differs from metadata")
+    calibration = arrays.get("output_calibration", reference)
+    if (calibration.dtype != np.float32 or calibration.ndim not in (2, 3) or
+            calibration.shape[-2:] != reference.shape or calibration.size == 0 or
+            not np.isfinite(calibration).all()):
+        raise ValueError("invalid projection output calibration")
+    _, output_scale, output_zero_point = quantize_asymmetric_int8(calibration)
     multipliers, shifts = zip(*[
         fixed_point_multiplier(input_scale * float(scale) / float(output_scale))
         for scale in scales
@@ -96,7 +109,9 @@ def build_fixture(arrays):
             "input_zero_point": input_zero_point,
             "output_zero_point": int(output_zero_point),
             "output_scale": float(output_scale),
-            "output_calibration": "min/max of this fixture's float projection output",
+            "output_calibration": ("min/max of calibration projection outputs"
+                                   if "output_calibration" in arrays else
+                                   "min/max of this fixture's float projection output"),
             "max_absolute_error": float(error.max()),
             "mean_absolute_error": float(error.mean()),
             "output_checksum": int(expected.astype(np.int64).sum()),

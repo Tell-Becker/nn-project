@@ -1,0 +1,25 @@
+{
+  "workload": "Checkpoint-backed DeiT-Tiny INT8 model fixture, patch embedding through classifier",
+  "checkpoint": "facebook/deit-tiny-patch16-224",
+  "revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "calibration": [
+    {"synthetic_seed": 20261017, "sha256": "733339bbe8f6ec5d7669067a63f1e0601359e1cea0dd341514b8cf1600259110"},
+    {"synthetic_seed": 20261018, "sha256": "27899db0bbd7c60bfe6b4301efad815a955cc604f026a40cdb43ef6e0e243d11"}
+  ],
+  "evaluation": {
+    "synthetic_seed": 20261099,
+    "sha256": "9eaa922a85147cfc223c3d1084f0daa966b0373413bf9e3d4e670ee4ed4b9af0",
+    "excluded_from_calibration": true
+  },
+  "tool": "Spike, RV64IMC_Zicsr, machine-mode minstret",
+  "region": "Sum of measured patch embedding, 12 encoder layers with inter-layer requantization, and final LayerNorm/classifier regions, including counter/call and buffer-copy overhead; excludes host preprocessing, calibration, fixture loading, validation, argmax and printing",
+  "configurations": {
+    "B1": {"retired_instructions": 9052029197, "logits_checksum": -9012, "top1": 549, "passed": true},
+    "X1": {"retired_instructions": 1207781323, "logits_checksum": -9012, "top1": 549, "passed": true},
+    "X2": {"retired_instructions": 1149788320, "logits_checksum": -9012, "top1": 549, "passed": true}
+  },
+  "float_checkpoint_top1": 549,
+  "mean_absolute_logit_error": 0.10038489690050482,
+  "max_absolute_logit_error": 0.4279458113014698,
+  "limitations": "One held-out synthetic image, not labeled-dataset classification accuracy or a reusable dynamic-image binary. The host preprocesses and quantizes image patches. No full-model Wally cycles or validated hardware cost."
+}

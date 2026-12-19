@@ -11,11 +11,16 @@ import numpy as np
 from block_integer import (
     gelu_table, integer_layernorm, layernorm_parameters, linear_fixture, residual_add,
 )
-from export_deit_tiny_w8a8 import capture_projection_inputs
+from export_deit_tiny_w8a8 import (
+    capture_projection_inputs, load_evaluation_images, select_encoder_layer,
+)
 from prepare_attention_baremetal import (
     attention_context, attention_scores, integer_softmax, load_fixtures,
     load_output_fixture, requantize_context,
 )
+from prepare_block_baremetal import load_chained_input
+from prepare_encoder_baremetal import load_chain
+from prepare_model_input import image_to_patches
 from deit_tiny_quantization import (
     fixed_point_multiplier,
     fixed_point_requantize,
@@ -26,9 +31,97 @@ from deit_tiny_quantization import (
     quantized_linear_to_float,
 )
 from prepare_query_projection_baremetal import build_fixture
+from run_full_model_evaluation import compare_calibration, evaluation_cases, parse_model_result
 
 
 class QuantizationTests(unittest.TestCase):
+    def test_batch_evaluation_rejects_duplicate_images(self):
+        sources, cases = evaluation_cases([], 2, 100, [], [102, 103])
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(len(cases), 2)
+        with self.assertRaisesRegex(ValueError, "duplicate decoded"):
+            evaluation_cases([], 2, 100, [], [102, 102])
+        with self.assertRaisesRegex(ValueError, "duplicates a calibration"):
+            evaluation_cases([], 2, 100, [], [101])
+        with TemporaryDirectory() as directory:
+            images, _, _ = load_evaluation_images([], 1, 200, evaluation_seed=201)
+            first = Path(directory) / "first.png"
+            second = Path(directory) / "second.png"
+            images[1]["image"].save(first)
+            images[1]["image"].save(second)
+            with self.assertRaisesRegex(ValueError, "duplicate decoded"):
+                evaluation_cases([], 1, 200, [str(first), str(second)], [])
+
+    def test_batch_result_requires_matching_successful_model(self):
+        head = {"integer_top1": 9, "float_top1": 8, "checksum": -7,
+                "mean_absolute_logit_error": 0.1, "max_absolute_logit_error": 0.2}
+        log = "Full model passed: top1 9, logits checksum -7, retired instructions 123\n"
+        self.assertEqual(parse_model_result(log, head)["retired_instructions"], 123)
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            parse_model_result(log + log, head)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            parse_model_result(log.replace("checksum -7", "checksum 7"), head)
+        with self.assertRaisesRegex(ValueError, "invalid classifier error"):
+            parse_model_result(log, {**head, "mean_absolute_logit_error": float("nan")})
+
+    def test_batch_calibration_rejects_changed_calibration_not_evaluation(self):
+        from run_full_model_evaluation import BLOCK_CALIBRATION
+
+        with TemporaryDirectory() as directory:
+            reference = Path(directory) / "reference.npz"
+            candidate = Path(directory) / "candidate.npz"
+            values = {key: np.array([1, 2, 3]) for key in BLOCK_CALIBRATION}
+            np.savez(reference, **values)
+            changed = {key: value.copy() for key, value in values.items()}
+            changed["norm1"][2] = 9
+            np.savez(candidate, **changed)
+            compare_calibration(reference, candidate, 2, True)
+            changed["norm1"][0] = 9
+            np.savez(candidate, **changed)
+            with self.assertRaisesRegex(ValueError, "calibration differs"):
+                compare_calibration(reference, candidate, 2, True)
+
+    def test_evaluation_images_are_separate_from_calibration(self):
+        images, count, evaluation = load_evaluation_images([], 2, 100, evaluation_seed=102)
+        self.assertEqual((len(images), count, evaluation), (3, 2, 2))
+        with self.assertRaisesRegex(ValueError, "duplicates"):
+            load_evaluation_images([], 2, 100, evaluation_seed=101)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "same.png"
+            images[0]["image"].save(path)
+            with self.assertRaisesRegex(ValueError, "duplicates"):
+                load_evaluation_images([path], 1, 100, evaluation_seed=100)
+
+    def test_projection_output_scale_excludes_evaluation_capture(self):
+        shape = (197, 192)
+        values = np.zeros(shape, dtype=np.int8)
+        reference = np.full(shape, 100, dtype=np.float32)
+        calibration = np.ones((1, *shape), dtype=np.float32)
+        arrays = {
+            "input_q": values, "weight_q": np.zeros((192, 192), dtype=np.int8),
+            "bias_q": np.zeros(192, dtype=np.int32),
+            "accumulators": np.zeros(shape, dtype=np.int32),
+            "weight_scales": np.ones(192, dtype=np.float32),
+            "input_scale": np.asarray(1.0, dtype=np.float32),
+            "input_zero_point": np.asarray(0, dtype=np.int32),
+            "output_float_reference": reference, "output_calibration": calibration,
+        }
+        fixture = build_fixture(arrays)
+        _, expected_scale, _ = quantize_asymmetric_int8(calibration)
+        self.assertEqual(fixture["summary"]["output_scale"], float(expected_scale))
+        arrays["output_float_reference"] *= 2
+        self.assertEqual(build_fixture(arrays)["summary"]["output_scale"], float(expected_scale))
+        arrays["metadata_json"] = np.asarray(json.dumps({
+            "evaluation_source": {"source": "held-out"},
+            "activation_calibration": {"sources": ["calibration"]},
+        }))
+        del arrays["output_calibration"]
+        with self.assertRaisesRegex(ValueError, "separate output calibration"):
+            build_fixture(arrays)
+        arrays["output_calibration"] = np.concatenate((calibration, calibration))
+        with self.assertRaisesRegex(ValueError, "capture count"):
+            build_fixture(arrays)
+
     def test_integer_layernorm_including_constant_row(self):
         x = np.array([[-7, -1, 2, 6], [4, 4, 4, 4]], dtype=np.int8)
         gamma = np.ones(4, dtype=np.float32)
@@ -239,6 +332,123 @@ class QuantizationTests(unittest.TestCase):
         np.testing.assert_array_equal(inputs[0], data)
         np.testing.assert_array_equal(outputs[0], data)
         attention.attention.query.register_forward_pre_hook.assert_not_called()
+
+    def test_selected_layer_and_range_validation(self):
+        layers = [object(), object()]
+        model = SimpleNamespace(base_model=SimpleNamespace(
+            encoder=SimpleNamespace(layer=layers)))
+        self.assertIs(select_encoder_layer(model, 1), layers[1])
+        for index in (-1, 2):
+            with self.assertRaisesRegex(ValueError, "layer index"):
+                select_encoder_layer(model, index)
+
+    def test_nonzero_layer_fixtures_cannot_mix_layers(self):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / f"{name}.npz" for name in
+                     ("query", "key", "value", "output")]
+            metadata = {
+                "checkpoint": "fixture",
+                "checkpoint_revision": "revision",
+                "activation_calibration": {"sources": ["image"]},
+                "preprocessing": {"size": 224},
+            }
+            for name, path in zip(("query", "key", "value"), paths):
+                metadata["operator"] = f"deit.encoder.layer.1.attention.attention.{name}"
+                np.savez(path, metadata_json=np.asarray(json.dumps(metadata)),
+                         input_scale=np.asarray(0.1), input_zero_point=np.asarray(-3))
+            metadata["operator"] = "deit.encoder.layer.1.attention.output.dense"
+            np.savez(paths[3], metadata_json=np.asarray(json.dumps(metadata)))
+            with patch("prepare_attention_baremetal.build_fixture",
+                       return_value={"input": np.array([1], dtype=np.int8)}):
+                _, identity = load_fixtures(paths[:3], layer_index=1)
+                load_output_fixture(paths[3], identity, layer_index=1)
+                with self.assertRaisesRegex(ValueError, "expected operator"):
+                    load_fixtures(paths[:3], layer_index=0)
+                with self.assertRaisesRegex(ValueError, "expected attention output"):
+                    load_output_fixture(paths[3], identity, layer_index=0)
+
+    def test_attention_fixtures_cannot_mix_evaluation_images(self):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / f"{name}.npz" for name in
+                     ("query", "key", "value", "output")]
+            metadata = {
+                "checkpoint": "fixture", "checkpoint_revision": "revision",
+                "activation_calibration": {"sources": ["calibration"]},
+                "preprocessing": {}, "evaluation_source": {"source": "image-a"},
+            }
+            for name, path in zip(("query", "key", "value"), paths):
+                metadata["operator"] = f"deit.encoder.layer.0.attention.attention.{name}"
+                np.savez(path, metadata_json=np.asarray(json.dumps(metadata)),
+                         input_scale=np.asarray(0.1), input_zero_point=np.asarray(0))
+            metadata["operator"] = "deit.encoder.layer.0.attention.output.dense"
+            metadata["evaluation_source"] = {"source": "image-b"}
+            np.savez(paths[3], metadata_json=np.asarray(json.dumps(metadata)))
+            with patch("prepare_attention_baremetal.build_fixture",
+                       return_value={"input": np.array([1], dtype=np.int8)}):
+                _, identity = load_fixtures(paths[:3])
+                with self.assertRaisesRegex(ValueError, "evaluation input differs"):
+                    load_output_fixture(paths[3], identity)
+                metadata["operator"] = "deit.encoder.layer.0.attention.attention.key"
+                np.savez(paths[1], metadata_json=np.asarray(json.dumps(metadata)),
+                         input_scale=np.asarray(0.1), input_zero_point=np.asarray(0))
+                with self.assertRaisesRegex(ValueError, "input differs"):
+                    load_fixtures(paths[:3])
+
+    def test_chained_input_requantizes_and_checks_provenance(self):
+        previous_meta = {
+            "checkpoint": "fixture", "checkpoint_revision": "revision",
+            "sources": ["image"], "preprocessing": {"size": 224}, "layer_index": 0,
+        }
+        current_meta = dict(previous_meta, layer_index=1)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "output.npz"
+            np.savez(path, output=np.array([[-3, 1]], dtype=np.int8),
+                     output_scale=np.asarray(0.5), output_zero_point=np.asarray(-1),
+                     metadata_json=np.asarray(json.dumps(previous_meta)))
+            actual = load_chained_input(path, current_meta, 0.25, 0, (1, 2))
+            np.testing.assert_array_equal(actual, [[-4, 4]])
+            with self.assertRaisesRegex(ValueError, "immediately preceding"):
+                load_chained_input(path, dict(current_meta, layer_index=2), 0.25, 0, (1, 2))
+            with self.assertRaisesRegex(ValueError, "inputs differ"):
+                load_chained_input(path, dict(current_meta, sources=["other"]), 0.25, 0, (1, 2))
+            with self.assertRaisesRegex(ValueError, "evaluation input differs"):
+                load_chained_input(path, dict(current_meta, evaluation_source="other"),
+                                   0.25, 0, (1, 2))
+            with self.assertRaisesRegex(ValueError, "shape or dtype"):
+                load_chained_input(path, current_meta, 0.25, 0, (2, 1))
+
+    def test_encoder_chain_checks_runtime_inputs(self):
+        metadata = {
+            "checkpoint": "fixture", "checkpoint_revision": "revision",
+            "sources": ["image"], "preprocessing": {}, "layer_index": 0,
+        }
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory) / f"layer{i}.npz" for i in range(2)]
+            values = np.zeros((197, 192), dtype=np.int8)
+            for index, path in enumerate(paths):
+                metadata["layer_index"] = index
+                np.savez(path, input=values, output=values,
+                         input_scale=np.asarray(0.5), input_zero_point=np.asarray(0),
+                         output_scale=np.asarray(0.5), output_zero_point=np.asarray(0),
+                         metadata_json=np.asarray(json.dumps(metadata)))
+            self.assertEqual(len(load_chain(paths)), 2)
+            values[0, 0] = 1
+            np.savez(paths[1], input=values, output=values,
+                     input_scale=np.asarray(0.5), input_zero_point=np.asarray(0),
+                     output_scale=np.asarray(0.5), output_zero_point=np.asarray(0),
+                     metadata_json=np.asarray(json.dumps(metadata)))
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                load_chain(paths)
+
+    def test_patch_layout_matches_channel_first_convolution(self):
+        image = np.arange(3 * 224 * 224, dtype=np.int32).reshape(1, 3, 224, 224)
+        patches = image_to_patches(image)
+        self.assertEqual(patches.shape, (1, 196, 768))
+        for token, row, column in ((0, 0, 0), (1, 0, 16), (14, 16, 0)):
+            np.testing.assert_array_equal(
+                patches[0, token], image[0, :, row:row + 16, column:column + 16].reshape(-1))
+        with self.assertRaisesRegex(ValueError, "NCHW"):
+            image_to_patches(np.zeros((1, 224, 224, 3)))
 
     def test_baremetal_fixture_rounding_and_zero_point(self):
         inputs = np.zeros((197, 192), dtype=np.int8)

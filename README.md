@@ -3,7 +3,7 @@
 This project implements packed INT8 MAC (`Xqmac8`) and fixed-point
 requantization (`Xrequant8`) instructions in Spike and CORE-V-WALLY. It
 evaluates synthetic DeiT-Tiny-shaped kernels and a checkpoint-backed
-Transformer block.
+full-model fixture.
 
 - [Setup, tests, and reproduction commands](docs/README.md)
 - [Instruction design](docs/Design.md) and [experiment details](docs/EXPERIMENTS.md)
@@ -12,8 +12,10 @@ Transformer block.
 - [Saved profiling results](results/)
 
 The synthetic projection uses 9.08x fewer Wally kernel cycles with Xqmac8
-than the optimized scalar baseline. The complete block has Spike results, not
-Wally cycle results. A separate Wally run directly measures projection CPI.
+than the optimized scalar baseline. A complete checkpoint-backed model fixture
+passes in Spike, using one synthetic image for calibration and evaluation;
+full-model Wally cycles have not been measured. A separate Wally run directly
+measures projection CPI.
 An additional cache-size study compares 1 KiB and 4 KiB D-caches on two
 synthetic 16-token kernels.
 Paired synthesis reports are exploratory: timing fails

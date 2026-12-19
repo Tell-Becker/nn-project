@@ -1,0 +1,19 @@
+{
+  "workload": "Checkpoint-backed DeiT-Tiny INT8 model fixture, patch embedding through classifier",
+  "fixture": "results/full_model_heldout_spike.json",
+  "change": "One shared static scratch workspace for sequential Transformer layers",
+  "tool": "Spike RV64IMC_Zicsr; GNU riscv64-unknown-elf-size",
+  "configurations": {
+    "B1": {"retired_instructions": 9052025669, "logits_checksum": -9012, "top1": 549, "passed": true, "text_bytes": 6659628, "data_bytes": 72, "bss_bytes": 1533672},
+    "X1": {"retired_instructions": 1207781323, "logits_checksum": -9012, "top1": 549, "passed": true, "text_bytes": 6659786, "data_bytes": 72, "bss_bytes": 1533672},
+    "X2": {"retired_instructions": 1149788320, "logits_checksum": -9012, "top1": 549, "passed": true, "text_bytes": 6656928, "data_bytes": 72, "bss_bytes": 1533672}
+  },
+  "previous_x2": {
+    "text_bytes": 6656928,
+    "data_bytes": 72,
+    "bss_bytes": 17142496,
+    "retired_instructions": 1149788320
+  },
+  "method": "GNU size Berkeley-format totals for the same held-out fixture and compiler settings, before and after the workspace change. Text includes read-only fixture data. Static section totals exclude stack, linker alignment gaps, debug sections and host-side processing.",
+  "limitations": "The shared workspace is non-reentrant and only supports sequential layer execution. The test binary includes embedded image, weights and expected results. One unlabeled synthetic held-out image does not measure classification accuracy. No full-model Wally cycle or hardware-area result."
+}

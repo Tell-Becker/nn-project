@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export calibration activations and parameters for DeiT-Tiny block zero."""
+"""Export calibration activations and parameters for a DeiT-Tiny block."""
 
 import argparse
 import json
@@ -7,14 +7,19 @@ from pathlib import Path
 
 import numpy as np
 
-from export_deit_tiny_w8a8 import DEFAULT_CHECKPOINT, json_safe, load_images
+from export_deit_tiny_w8a8 import (
+    DEFAULT_CHECKPOINT, add_evaluation_arguments, image_source, json_safe,
+    load_evaluation_images, select_encoder_layer,
+)
 
 
 def export_block(args):
     import torch
     from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-    images = load_images(args.image, args.synthetic_images, args.seed)
+    images, calibration_count, evaluation_index = load_evaluation_images(
+        args.image, args.synthetic_images, args.seed, args.evaluation_image,
+        args.evaluation_seed)
     model = AutoModelForImageClassification.from_pretrained(
         args.checkpoint, revision=args.revision
     )
@@ -23,7 +28,7 @@ def export_block(args):
     if not revision:
         raise RuntimeError("model loader did not report an immutable revision")
     processor = AutoImageProcessor.from_pretrained(args.checkpoint, revision=revision)
-    layer = model.base_model.encoder.layer[0]
+    layer = select_encoder_layer(model, args.layer)
     captured = {name: [] for name in (
         "block_input", "norm1", "attention_output", "norm2",
         "mlp_linear1", "gelu", "mlp_linear2", "block_output",
@@ -76,15 +81,14 @@ def export_block(args):
     metadata = {
         "checkpoint": args.checkpoint,
         "checkpoint_revision": revision,
+        "layer_index": args.layer,
         "preprocessing": json_safe(processor.to_dict()),
-        "sources": [
-            {"source": item["source"], "sha256": item["sha256"],
-             "synthetic": item["synthetic"]}
-            for item in images
-        ],
+        "sources": [image_source(item) for item in images[:calibration_count]],
+        "evaluation_source": (image_source(images[evaluation_index])
+                              if evaluation_index else None),
         "norm1_epsilon": float(layer.layernorm_before.eps),
         "norm2_epsilon": float(layer.layernorm_after.eps),
-        "scope": "float layer-0 calibration captures; not inference accuracy",
+        "scope": f"float layer-{args.layer} calibration captures; not inference accuracy",
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
@@ -102,7 +106,7 @@ def export_block(args):
     args.output.with_suffix(".json").write_text(
         json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"Exported layer-0 calibration fixture to {args.output}")
+    print(f"Exported layer-{args.layer} calibration fixture to {args.output}")
 
 
 def main():
@@ -112,8 +116,15 @@ def main():
     parser.add_argument("--image", action="append", default=[])
     parser.add_argument("--synthetic-images", type=int, default=4)
     parser.add_argument("--seed", type=int, default=20261017)
-    parser.add_argument("--output", type=Path, default=Path("build/deit_tiny_layer0_block.npz"))
+    add_evaluation_arguments(parser)
+    parser.add_argument("--layer", type=int, default=0,
+                        help="Zero-based encoder layer index.")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.layer < 0:
+        parser.error("--layer must be non-negative")
+    if args.output is None:
+        args.output = Path(f"build/deit_tiny_layer{args.layer}_block.npz")
     if args.synthetic_images < 1:
         parser.error("--synthetic-images must be positive")
     if args.output.suffix.lower() != ".npz":

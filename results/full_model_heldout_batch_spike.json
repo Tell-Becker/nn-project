@@ -1,0 +1,19 @@
+{
+  "workload": "Checkpoint-backed DeiT-Tiny INT8 full-model fixtures, patch embedding through classifier",
+  "checkpoint": "facebook/deit-tiny-patch16-224",
+  "revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "variant": "X2",
+  "tool": "Spike RV64IMC_Zicsr, machine-mode minstret",
+  "calibration": [
+    {"synthetic_seed": 20261017, "sha256": "733339bbe8f6ec5d7669067a63f1e0601359e1cea0dd341514b8cf1600259110"},
+    {"synthetic_seed": 20261018, "sha256": "27899db0bbd7c60bfe6b4301efad815a955cc604f026a40cdb43ef6e0e243d11"}
+  ],
+  "evaluation": [
+    {"synthetic_seed": 20261099, "sha256": "9eaa922a85147cfc223c3d1084f0daa966b0373413bf9e3d4e670ee4ed4b9af0", "integer_top1": 549, "float_top1": 549, "logits_checksum": -9012, "retired_instructions": 1149788320, "mean_absolute_logit_error": 0.10038489690050482, "max_absolute_logit_error": 0.4279458113014698, "passed": true, "source": "results/full_model_shared_workspace_spike.json"},
+    {"synthetic_seed": 20261100, "sha256": "827ec7849b8ed90cf7c1b531ab97e3ee5274400bb675ffc00c19c6fd0b2c2271", "integer_top1": 930, "float_top1": 549, "logits_checksum": -10455, "retired_instructions": 1149797425, "mean_absolute_logit_error": 0.10351148711389396, "max_absolute_logit_error": 0.47982638608664274, "passed": true},
+    {"synthetic_seed": 20261101, "sha256": "92e77650abd4e2059f34bb8c6403b1365eafc3cb09a4d883961aa23596a02f87", "integer_top1": 549, "float_top1": 549, "logits_checksum": -9519, "retired_instructions": 1149792248, "mean_absolute_logit_error": 0.09542257680837064, "max_absolute_logit_error": 0.42479076888412237, "passed": true}
+  ],
+  "integer_float_top1_agreement": "2 of 3 synthetic images",
+  "method": "Each image uses an image-specific binary checked against its generated integer reference. Two new cases were run using scripts/run_full_model_evaluation.py; the first case was measured separately. Selected calibration activation arrays and projection calibration parameters were independently checked for equality across all 12 layers and all three cases after execution.",
+  "limitations": "Three unlabeled synthetic images are not a classification accuracy dataset. Agreement with the float checkpoint is not ground-truth accuracy. Host preprocessing, calibration, fixture generation, checking, argmax and printing are excluded from instruction counts. There are no full-model Wally cycles or validated hardware costs."
+}
