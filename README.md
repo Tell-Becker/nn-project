@@ -8,7 +8,6 @@ Transformer block.
 - [Setup, tests, and reproduction commands](docs/README.md)
 - [Instruction design](docs/Design.md) and [experiment details](docs/EXPERIMENTS.md)
 - [CV-Wally RTL patch and application instructions](rtl/README.md)
-- [Report draft](docs/FINAL_REPORT.pdf) and [presentation draft](docs/FINAL_PRESENTATION.pptx)
 - [Results and conclusions guide](docs/RESULTS_GUIDE.md)
 - [Saved profiling results](results/)
 
@@ -21,7 +20,7 @@ Paired synthesis reports are exploratory: timing fails
 and mapped-output warnings remain unresolved. None of these results is a
 full-model speedup or a validated model-accuracy claim.
 
-The report and presentation still need author/course details and final review.
-Generated model fixtures and tool outputs are not committed; follow the
+The final report and presentation are not included in the repository. Generated
+model fixtures and tool outputs are not committed; follow the
 reproduction instructions and review the checkpoint license before sharing
 derived model artifacts.

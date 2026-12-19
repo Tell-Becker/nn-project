@@ -50,17 +50,20 @@ cycles than a 1 KiB cache. Both used 64-byte lines, the same synchronous
 memory and the same binary per pair, and all outputs matched. Setup affects
 the initial cache state; K transposition is excluded for attention.
 
-This is a cache-design exploration using the existing Wally cache, not a
-new cache mechanism. Cache misses, cache area, realistic memory costs, and
-full-model impact were not measured.
+This is the cache-design exploration listed in the course guide, using the
+existing Wally cache rather than a new cache mechanism. Whether it earns credit
+is for the instructor to decide. Cache misses, cache area, realistic memory
+costs, and full-model impact were not measured.
 
 ## What can be said about hardware cost?
 
 In the predictor-disabled Design Compiler comparison, extended total cell
 area was **8.32% higher** and IEU area was **30.60% higher**. These are
 exploratory report figures, not validated instruction costs. Both runs
-missed the 250 MHz constraint, reported many unresolved warnings, and their
-exported core netlists have apparently undriven outputs. Predictor-enabled
+missed the 250 MHz constraint and reported many unresolved warnings. Some
+outputs appear undriven in the exported cores; a baseline wrapper diagnostic
+shows constant drivers for those particular bits outside the core. The
+extended wrapper and overall equivalence remain unchecked. Predictor-enabled
 results also changed substantially outside the IEU.
 
 Do not claim 250 MHz operation, a reliable maximum frequency, a validated
@@ -68,6 +71,6 @@ area overhead, or a performance-per-area result from these runs.
 
 ## Evidence
 
-See [FINAL_REPORT.md](FINAL_REPORT.md) for methods and caveats,
-[EXPERIMENTS.md](EXPERIMENTS.md) for provenance and reproduction, and the
+See [EXPERIMENTS.md](EXPERIMENTS.md) for methods, caveats, provenance and
+reproduction, and the
 [results directory](../results/) for saved measurement data.

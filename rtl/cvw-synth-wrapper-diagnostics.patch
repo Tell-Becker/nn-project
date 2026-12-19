@@ -1,0 +1,20 @@
+diff --git a/synthDC/scripts/synth.tcl b/synthDC/scripts/synth.tcl
+--- a/synthDC/scripts/synth.tcl
++++ b/synthDC/scripts/synth.tcl
+@@ -274,6 +274,16 @@ set write_rep  1        ;# generates estimated area and timing report
+ set write_cst  1        ;# generate report of constraints
+ set write_hier 1        ;# generate hierarchy report
+ 
++# Preserve the compiled top-level wrapper before switching to the core.
++if { $wrapper == 1 } {
++    set filename [format "%s%s%s%s" $outputDir "/mapped/" $my_toplevel ".sv"]
++    write_file -f verilog -hierarchy -output $filename
++    set filename [format "%s%s%s%s" $outputDir "/mapped/" $my_toplevel ".ddc"]
++    write_file -format ddc -hierarchy -o $filename
++    redirect $outputDir/reports/check_design_wrapper.rpt { check_design }
++    redirect $outputDir/reports/area_wrapper.rep { report_area -hierarchy -nosplit -physical -designware }
++}
++
+ # Report on DESIGN, not wrapper.  However, design has a suffix for the parameters.
+ if { $wrapper == 1 } {
+     set designname [format "%s%s" $my_design "__*"]

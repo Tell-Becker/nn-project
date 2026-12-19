@@ -118,7 +118,7 @@ Three-head attention Q.K^T operator		done; synthetic B0/B1/X1 Spike profiles and
 Synthesis		[todo]
 Extension		[todo]
 Final report		[todo]
-Final presentation		[draft created; add presenter/team details and review final evidence]
+Final presentation		[draft created; add presenter details and review final evidence]
 
 The checkpoint-backed query-projection exporter has passed its host tests and
 one synthetic-input export. `scripts/export_deit_tiny_w8a8.py` exports layer 0's

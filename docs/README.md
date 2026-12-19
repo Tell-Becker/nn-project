@@ -28,26 +28,10 @@ DeiT-Tiny-shaped workload on a bare-metal RV64IMC processor.
 - **Benchmark:** `scripts/profile_projection.py` profiles the projection
   kernel in Spike. It counts instructions, not cycles, and is not a full-model
   benchmark.
-- **Presentation:** An 8-slide, 5–6 minute draft with speaker notes is in
-  [FINAL_PRESENTATION.pptx](FINAL_PRESENTATION.pptx), with its editable content
-  in [FINAL_PRESENTATION.md](FINAL_PRESENTATION.md). Add presenter/team details
-  and review the stated limitations before presenting; the measured results
-  are synthetic kernels, not full-model inference. Paired synthesis reports
-  are exploratory and do not establish validated hardware cost.
-- **Final report:** [FINAL_REPORT.md](FINAL_REPORT.md) is an evidence-based
-  working draft; [FINAL_REPORT.pdf](FINAL_REPORT.pdf) is an eight-page rendering.
-  The paired area/timing reports still need validation; team details remain
-  missing.
-
-After editing the report Markdown, regenerate its PDF in Linux or WSL with:
-
-```sh
-.venv/bin/python -m pip install -r scripts/requirements-report.txt
-.venv/bin/python scripts/render_final_report.py
-```
-
-WeasyPrint also requires its system rendering libraries; see its installation
-documentation if they are missing.
+- **Results:** [RESULTS_GUIDE.md](RESULTS_GUIDE.md) summarizes the measured
+  results and their limitations. The final report and presentation are not
+  included in the repository. Paired synthesis reports are exploratory and do not
+  establish validated hardware cost.
 
 ## Run the tests and benchmark
 
@@ -124,7 +108,7 @@ For the full synthetic `197 x 192 x 192` projection, run the B1 and X1 cycle
 benchmarks with the no-cache, single-cycle-memory Wally derivative:
 
 ```sh
-export WALLY="$(wslpath 'C:\Users\lwtb0\Documents\cvw')"
+export WALLY=/path/to/cvw
 export RISCV="$HOME/riscv"
 # The runner prepends WALLY/bin and RISCV/bin; unset any stale root override.
 unset VERILATOR_ROOT

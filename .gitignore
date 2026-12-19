@@ -7,3 +7,7 @@ __pycache__/
 *.o
 *.objdump
 *.log
+/docs/FINAL_REPORT.md
+/docs/FINAL_REPORT.pdf
+/docs/FINAL_PRESENTATION.md
+/docs/FINAL_PRESENTATION.pptx
