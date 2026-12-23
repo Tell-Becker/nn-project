@@ -1,0 +1,12 @@
+make: Entering directory '/home/lwtb0/cvw/synthDC'
+DC Synthesis
+syn_sram_rv64gc
+cp -r /home/lwtb0/cvw/config/shared/*.vh runs/wallypipelinedcore_syn_sram_rv64gc_orig_saed32psynnm_250_MHz_2026-12-23-16-12__/config
+# Copy the config.vh file from either config/syn_sram_rv64gc or config/deriv/syn_sram_rv64gc depending on what exists
+cp -rf /home/lwtb0/cvw/config/syn_sram_rv64gc/config.vh runs/wallypipelinedcore_syn_sram_rv64gc_orig_saed32psynnm_250_MHz_2026-12-23-16-12__/config | true
+cp: cannot stat '/home/lwtb0/cvw/config/syn_sram_rv64gc/config.vh': No such file or directory
+cp -rf /home/lwtb0/cvw/config/deriv/syn_sram_rv64gc/config.vh runs/wallypipelinedcore_syn_sram_rv64gc_orig_saed32psynnm_250_MHz_2026-12-23-16-12__/config | true
+cp: cannot stat '/home/lwtb0/cvw/config/deriv/syn_sram_rv64gc/config.vh': No such file or directory
+dc_shell-xg-t -64bit -f scripts/synth.tcl | tee runs/wallypipelinedcore_syn_sram_rv64gc_orig_saed32psynnm_250_MHz_2026-12-23-16-12__/synth.out
+/bin/sh: 1: dc_shell-xg-t: not found
+make: Leaving directory '/home/lwtb0/cvw/synthDC'

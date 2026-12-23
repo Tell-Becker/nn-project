@@ -1,0 +1,12 @@
+{
+  "workload": "Checkpoint-backed DeiT-Tiny model, synthetic held-out inputs",
+  "source": "results/full_model_heldout_batch_spike.json",
+  "method": "Host-side diagnostic: dequantize the final integer encoder output and apply the checkpoint's floating-point final LayerNorm and classifier. Also compare the pre-clamp fixed-point classifier values with the INT8 results.",
+  "cases": [
+    {"synthetic_seed": 20261099, "float_top1": 549, "int8_top1": 549, "float_head_on_integer_encoder_top1": 549, "preclamp_top1": 549, "clipped_below_int8": 1, "clipped_above_int8": 0},
+    {"synthetic_seed": 20261100, "float_top1": 549, "int8_top1": 930, "float_head_on_integer_encoder_top1": 930, "preclamp_top1": 930, "float_top1_margin": 0.07793152332305908, "int8_top1_tie_count": 2, "clipped_below_int8": 1, "clipped_above_int8": 1},
+    {"synthetic_seed": 20261101, "float_top1": 549, "int8_top1": 549, "float_head_on_integer_encoder_top1": 549, "preclamp_top1": 549, "clipped_below_int8": 0, "clipped_above_int8": 1}
+  ],
+  "interpretation": "For seed 20261100, the prediction differs even when floating-point final normalization and classifier are applied to the dequantized integer encoder output. Removing final INT8 clipping alone also leaves the same top class. The discrepancy is therefore already present at or before the integer encoder output; the responsible earlier operation is not identified.",
+  "limitations": "Three unlabeled synthetic images, not ground-truth accuracy. Hybrid floating-point computations are host-side diagnostics, not bare-metal execution or performance measurements."
+}

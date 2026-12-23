@@ -31,12 +31,36 @@ three unlabeled synthetic images is not classification accuracy. The three
 fixtures use the same calibration images and selected calibration captures
 were checked across all layers.
 
+For the differing image, a host-side float final LayerNorm and classifier
+applied to the dequantized integer encoder output also select class 930.
+The un-clipped integer classifier also selects 930. Thus the discrepancy
+is present at or before the encoder output; these checks do not identify
+which earlier operation caused it. These hybrid runs are diagnostics, not
+bare-metal performance measurements.
+
+For the differing image, a host float suffix selects class 549 after the
+integer embedding boundary but 930 after the integer layer-0 boundary.
+A float layer 0 on the same integer input, requantized before the suffix,
+selects 38. These interventions show sensitivity around the first block but
+do not isolate an individual operation or establish a fix.
+
+For that same held-out synthetic image, expanding calibration from two to
+four synthetic images changed the INT8 top-1 from 930 to the float model's
+549; mean absolute logit error fell from 0.103511 to 0.097581. Both X2
+fixtures passed their integer-reference checks. This single unlabeled case
+shows calibration sensitivity, not a general accuracy improvement.
+
 The sequential layers now share a scratch workspace. With the same held-out
 fixture, X2 BSS fell from 17,142,496 to 1,533,672 bytes (91.05% fewer);
 B1/X1/X2 still passed. X2 retired the same 1,149,788,320 instructions; the
 rebuilt B1 retired 9,052,025,669. GNU `size` text includes read-only weights
 and test data; the BSS figure excludes stack, and the workspace is not
 reentrant. This is a test-binary memory measurement, not hardware area.
+
+The batch runner also accepts labeled ImageNet-1K images and reports separate
+integer and float top-1 accuracy on those supplied samples. No labeled dataset
+has been evaluated, so there is still no measured classification accuracy.
+See [README.md](README.md) for the manifest and calibration requirements.
 
 ## What did the instructions improve?
 
@@ -95,10 +119,13 @@ In the predictor-disabled Design Compiler comparison, extended total cell
 area was **8.32% higher** and IEU area was **30.60% higher**. These are
 exploratory report figures, not validated instruction costs. Both runs
 missed the 250 MHz constraint and reported many unresolved warnings. Some
-outputs appear undriven in the exported cores; a baseline wrapper diagnostic
-shows constant drivers for those particular bits outside the core. The
-extended wrapper and overall equivalence remain unchecked. Predictor-enabled
-results also changed substantially outside the IEU.
+outputs appear undriven in the exported cores; both wrapper diagnostics show
+constant drivers for those particular bits outside the core. The extended
+wrapper's reported cell area is 8.26% higher than the baseline wrapper's.
+An extended-wrapper equivalence attempt timed out after reporting unmatched
+registers and two failing comparison points; it is inconclusive, not a pass.
+The remaining warnings also require investigation. Predictor-enabled results
+changed substantially outside the IEU.
 
 Do not claim 250 MHz operation, a reliable maximum frequency, a validated
 area overhead, or a performance-per-area result from these runs.

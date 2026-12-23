@@ -1,0 +1,253 @@
+{
+  "checkpoint": "facebook/deit-tiny-patch16-224",
+  "checkpoint_revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "calibration_sources": [
+    {
+      "source": "synthetic-rgb-seed-20261017",
+      "sha256": "733339bbe8f6ec5d7669067a63f1e0601359e1cea0dd341514b8cf1600259110",
+      "synthetic": true
+    },
+    {
+      "source": "synthetic-rgb-seed-20261018",
+      "sha256": "27899db0bbd7c60bfe6b4301efad815a955cc604f026a40cdb43ef6e0e243d11",
+      "synthetic": true
+    }
+  ],
+  "evaluation_source": {
+    "source": "synthetic-rgb-seed-20261101",
+    "sha256": "92e77650abd4e2059f34bb8c6403b1365eafc3cb09a4d883961aa23596a02f87",
+    "synthetic": true
+  },
+  "float_top1": 549,
+  "integer_top1": 549,
+  "boundaries": [
+    {
+      "boundary": "embedding",
+      "activation_mean_absolute_error": 0.025905496176381874,
+      "activation_max_absolute_error": 0.09641027450561523,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.006066613504197449,
+        "max_absolute_logit_error": 0.0238400399684906
+      }
+    },
+    {
+      "boundary": "layer0",
+      "activation_mean_absolute_error": 0.04358563756133121,
+      "activation_max_absolute_error": 0.3341587334871292,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.02069298463407904,
+        "max_absolute_logit_error": 0.09788060188293457
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.009112301319371909,
+          "max_absolute_logit_error": 0.04029226303100586
+        },
+        "mean_absolute_output_difference": 0.030346993942171423
+      }
+    },
+    {
+      "boundary": "layer1",
+      "activation_mean_absolute_error": 0.04504947835928071,
+      "activation_max_absolute_error": 0.27160415053367615,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.029417508451268077,
+        "max_absolute_logit_error": 0.13420313596725464
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.02458042545383796,
+          "max_absolute_logit_error": 0.11240309476852417
+        },
+        "mean_absolute_output_difference": 0.01966322171434842
+      }
+    },
+    {
+      "boundary": "layer2",
+      "activation_mean_absolute_error": 0.05262217822430207,
+      "activation_max_absolute_error": 0.35864487290382385,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.03410546805197373,
+        "max_absolute_logit_error": 0.15320444107055664
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.026530319191515446,
+          "max_absolute_logit_error": 0.11161860823631287
+        },
+        "mean_absolute_output_difference": 0.017679451911610924
+      }
+    },
+    {
+      "boundary": "layer3",
+      "activation_mean_absolute_error": 0.06678878813544221,
+      "activation_max_absolute_error": 0.4717118740081787,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.03500457312352955,
+        "max_absolute_logit_error": 0.16558095812797546
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.03542775775352493,
+          "max_absolute_logit_error": 0.16478502750396729
+        },
+        "mean_absolute_output_difference": 0.018947877937316414
+      }
+    },
+    {
+      "boundary": "layer4",
+      "activation_mean_absolute_error": 0.08437994438978566,
+      "activation_max_absolute_error": 0.7338862419128418,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.040952793489210305,
+        "max_absolute_logit_error": 0.1871817708015442
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.03498153742076829,
+          "max_absolute_logit_error": 0.16973692178726196
+        },
+        "mean_absolute_output_difference": 0.020334002248274696
+      }
+    },
+    {
+      "boundary": "layer5",
+      "activation_mean_absolute_error": 0.09206334376629274,
+      "activation_max_absolute_error": 1.0085095167160034,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.04228060707030818,
+        "max_absolute_logit_error": 0.19795914739370346
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.04240608593076468,
+          "max_absolute_logit_error": 0.19524504989385605
+        },
+        "mean_absolute_output_difference": 0.01934759433943835
+      }
+    },
+    {
+      "boundary": "layer6",
+      "activation_mean_absolute_error": 0.10052639601179245,
+      "activation_max_absolute_error": 1.3758974075317383,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.044264320997986946,
+        "max_absolute_logit_error": 0.18745922297239304
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.0442353218938224,
+          "max_absolute_logit_error": 0.21402516216039658
+        },
+        "mean_absolute_output_difference": 0.020539714504496626
+      }
+    },
+    {
+      "boundary": "layer7",
+      "activation_mean_absolute_error": 0.11111187342201342,
+      "activation_max_absolute_error": 1.537980079650879,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.04889227153128013,
+        "max_absolute_logit_error": 0.1975541114807129
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.04588877851562574,
+          "max_absolute_logit_error": 0.20358417928218842
+        },
+        "mean_absolute_output_difference": 0.02229299708174986
+      }
+    },
+    {
+      "boundary": "layer8",
+      "activation_mean_absolute_error": 0.11684456671771414,
+      "activation_max_absolute_error": 1.9977078437805176,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.05706689185043797,
+        "max_absolute_logit_error": 0.23506593704223633
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.05170120268221944,
+          "max_absolute_logit_error": 0.2168753743171692
+        },
+        "mean_absolute_output_difference": 0.02389325258734143
+      }
+    },
+    {
+      "boundary": "layer9",
+      "activation_mean_absolute_error": 0.12720372351249892,
+      "activation_max_absolute_error": 1.9984235763549805,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.062018633731640876,
+        "max_absolute_logit_error": 0.2837980091571808
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.058587716759182513,
+          "max_absolute_logit_error": 0.24451805651187897
+        },
+        "mean_absolute_output_difference": 0.024478992362161577
+      }
+    },
+    {
+      "boundary": "layer10",
+      "activation_mean_absolute_error": 0.13178911331476972,
+      "activation_max_absolute_error": 2.4254159927368164,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.07350663369288668,
+        "max_absolute_logit_error": 0.3880654573440552
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.06996110784821212,
+          "max_absolute_logit_error": 0.3244248628616333
+        },
+        "mean_absolute_output_difference": 0.02428291184006672
+      }
+    },
+    {
+      "boundary": "layer11",
+      "activation_mean_absolute_error": 0.139932063723192,
+      "activation_max_absolute_error": 2.6092958450317383,
+      "hybrid_float_suffix": {
+        "top1": 549,
+        "mean_absolute_logit_error": 0.09789060822688044,
+        "max_absolute_logit_error": 0.45567041635513306
+      },
+      "float_layer_same_integer_input": {
+        "quantized_output_hybrid": {
+          "top1": 549,
+          "mean_absolute_logit_error": 0.08488139103213325,
+          "max_absolute_logit_error": 0.3589637279510498
+        },
+        "mean_absolute_output_difference": 0.03085504926570932
+      }
+    }
+  ],
+  "method": "At each boundary, dequantize the generated integer output, then run the remaining checkpoint layers, final normalization and classifier in host floating point. Replay of each original float boundary must match the original float logits. For each layer, a float replacement is also run on the same integer input, quantized to that layer's calibration parameters, then followed by the same float suffix.",
+  "limitations": "Hybrid host diagnostics, not bare-metal inference or a cycle measurement. Boundary interventions do not prove which earlier operation caused a prediction change; unlabeled inputs are not accuracy."
+}

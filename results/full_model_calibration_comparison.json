@@ -1,0 +1,42 @@
+{
+  "workload": "Checkpoint-backed DeiT-Tiny INT8 full model, patch embedding through classifier",
+  "checkpoint": "facebook/deit-tiny-patch16-224",
+  "revision": "b3428f18dcc7b543470d07f14b4a4157815d1880",
+  "variant": "X2",
+  "tool": "Spike RV64IMC_Zicsr, machine-mode minstret",
+  "evaluation": {
+    "source": "synthetic-rgb-seed-20261100",
+    "sha256": "827ec7849b8ed90cf7c1b531ab97e3ee5274400bb675ffc00c19c6fd0b2c2271",
+    "float_top1": 549
+  },
+  "calibration_sources": [
+    {"seed": 20261017, "sha256": "733339bbe8f6ec5d7669067a63f1e0601359e1cea0dd341514b8cf1600259110"},
+    {"seed": 20261018, "sha256": "27899db0bbd7c60bfe6b4301efad815a955cc604f026a40cdb43ef6e0e243d11"},
+    {"seed": 20261019, "sha256": "dd0b85b1f80bd925f530ed56f86499d79a6372d4ab6da315b72595204b7a43db"},
+    {"seed": 20261020, "sha256": "b75368f6de30865f96a164199a46efd07e25aff4aa5a8c51b1274e3bf765fbde"}
+  ],
+  "cases": [
+    {
+      "calibration_count": 2,
+      "integer_top1": 930,
+      "mean_absolute_logit_error": 0.10351148711389396,
+      "max_absolute_logit_error": 0.47982638608664274,
+      "logits_checksum": -10455,
+      "retired_instructions": 1149797425,
+      "elf_sha256": "6cdaaa29c0f107848e45f670f28e22347303318faa330da6e6ff1ec52926e1ff",
+      "passed": true
+    },
+    {
+      "calibration_count": 4,
+      "integer_top1": 549,
+      "mean_absolute_logit_error": 0.09758148974331561,
+      "max_absolute_logit_error": 0.4663643594831228,
+      "logits_checksum": -16021,
+      "retired_instructions": 1149558775,
+      "elf_sha256": "b8059aeabca0db2e14cb66370ab6d4990ed595dfeb58857ce4740d3993103dd4",
+      "passed": true
+    }
+  ],
+  "method": "The two-image calibration uses the first two sources; the four-image calibration uses all four. Both runs use the same held-out decoded evaluation image and pinned checkpoint. Each image-specific X2 binary checks all encoder layers and logits against its generated integer reference.",
+  "limitations": "One unlabeled synthetic evaluation image does not establish accuracy, general improvement, or an optimal calibration size. Host preprocessing, calibration, fixture generation, checking, argmax and printing are excluded from Spike instruction counts. Full-model Wally cycles and validated hardware costs were not measured."
+}

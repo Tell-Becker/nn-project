@@ -37,7 +37,10 @@ checked with stub commands. An initial baseline diagnostic on ws22 failed
 because `SAED32` was unset; its reports are invalid. A second baseline
 diagnostic with `SAED32` set completed without logged errors and reproduced
 the earlier baseline's core area and timing. Its wrapper design check still
-reported 6,899 unconnected ports. The baseline wrapper drives the specific bus
-bits that appeared undriven in the standalone core using constants. Other
-warnings, extended-wrapper behavior, and equivalence remain unresolved, so
-the results do not validate hardware cost.
+reported 6,899 unconnected ports. Both baseline and extended wrappers drive
+the specific bus bits that appeared undriven in the standalone cores using
+the same constants. A provisional extended-wrapper Formality run timed out
+with unmatched reference registers and two reported failing comparison points.
+It did not establish equivalence or complete a proof of inequivalence; see
+`docs/EXPERIMENTS.md` for setup and limitations. Other warnings remain
+unresolved, so the results do not validate hardware cost.

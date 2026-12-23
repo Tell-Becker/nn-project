@@ -391,6 +391,57 @@ For image files, use repeated `--image` calibration paths and repeated
 calibration and other evaluation image. This is still one separately generated
 binary per evaluation image, not a dynamic-image runtime. Float/integer top-1
 agreement without ground-truth labels is not classification accuracy.
+The generated `model_head_summary.json` also includes pre-clamp saturation
+counts and host-only float-head comparisons on the integer encoder output.
+These diagnostics help localize numerical differences and do not alter the
+bare-metal model or its instruction counts.
+
+To inspect encoder drift after generating a full-model fixture, run:
+
+```sh
+.venv/bin/python scripts/analyze_encoder_drift.py \
+  --model-dir build/model-heldout --output build/model-heldout-drift.json \
+  --synthetic-images 2 --seed 20261017 --evaluation-seed 20261099
+```
+
+Use the same image and calibration arguments that generated the fixture.
+The host-side diagnostic checks fixture provenance and float replay, then
+compares each dequantized integer boundary with the float checkpoint. It also
+replaces each individual layer with its float version on the same integer
+input, requantizes its output, and runs the remaining layers in float.
+The hybrid results are neither bare-metal performance nor accuracy.
+
+### Evaluate labeled images
+
+For a labeled evaluation, create a local JSON manifest such as:
+
+```json
+[
+  {"image": "evaluation/cat.jpg", "label": 281},
+  {"image": "evaluation/dog.jpg", "label": 207}
+]
+```
+
+Paths are relative to the manifest. Labels must be ground-truth ImageNet-1K
+class indices 0--999 in the checkpoint's class order, not arbitrary dataset
+IDs or model predictions. Do not use the example labels for different images.
+Use calibration images distinct from the evaluation images:
+
+```sh
+.venv/bin/python scripts/run_full_model_evaluation.py \
+  --output-dir build/labeled-evaluation \
+  --image /path/to/calibration1.jpg --image /path/to/calibration2.jpg \
+  --evaluation-manifest /path/to/labels.json
+```
+
+The runner rejects duplicate decoded images across calibration and evaluation
+or within evaluation. It builds and checks an X2 Spike fixture for each image
+and records integer and float correct counts and top-1 accuracies in
+`summary.json`. These accuracies describe only the supplied correctly labeled
+images; a small or unrepresentative set does not establish general model
+accuracy. Each case embeds a single image and excludes host-side preprocessing,
+fixture generation, checking, argmax and printing from instruction counts.
+Do not commit private image paths, datasets, or result summaries containing them.
 
 ## Final evaluation: EDA scope and Docker
 

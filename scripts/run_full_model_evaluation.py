@@ -68,10 +68,15 @@ def parse_model_result(log, head):
     for key in ("mean_absolute_logit_error", "max_absolute_logit_error"):
         if not math.isfinite(head[key]) or head[key] < 0:
             raise ValueError(f"invalid classifier error: {key}")
-    return {"integer_top1": top1, "float_top1": head["float_top1"],
-            "logits_checksum": checksum, "retired_instructions": instructions,
-            "mean_absolute_logit_error": head["mean_absolute_logit_error"],
-            "max_absolute_logit_error": head["max_absolute_logit_error"]}
+    result = {"integer_top1": top1, "float_top1": head["float_top1"],
+              "logits_checksum": checksum, "retired_instructions": instructions,
+              "mean_absolute_logit_error": head["mean_absolute_logit_error"],
+              "max_absolute_logit_error": head["max_absolute_logit_error"]}
+    for key in ("logit_diagnostics", "float_head_on_integer_encoder",
+                "float_classifier_on_integer_norm"):
+        if key in head:
+            result[key] = head[key]
+    return result
 
 
 def evaluation_cases(images, synthetic_count, seed, evaluation_images, evaluation_seeds):
@@ -102,6 +107,50 @@ def evaluation_cases(images, synthetic_count, seed, evaluation_images, evaluatio
     return calibration_sources, cases
 
 
+def load_labeled_manifest(path):
+    path = Path(path).resolve()
+    samples = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(samples, list) or not samples:
+        raise ValueError("evaluation manifest must be a non-empty JSON array")
+    images, labels = [], []
+    for index, sample in enumerate(samples):
+        if not isinstance(sample, dict):
+            raise ValueError(f"manifest entry {index} must be an object")
+        image = sample.get("image")
+        label = sample.get("label")
+        if not isinstance(image, str) or not image.strip():
+            raise ValueError(f"manifest entry {index} needs an image path")
+        if isinstance(label, bool) or not isinstance(label, int) or not 0 <= label < 1000:
+            raise ValueError(f"manifest entry {index} needs an ImageNet class index 0..999")
+        image_path = (path.parent / image).resolve()
+        if not image_path.is_file():
+            raise ValueError(f"manifest entry {index} image not found: {image_path}")
+        images.append(str(image_path))
+        labels.append(label)
+    return images, labels
+
+
+def labeled_statistics(results, labels):
+    if not results or len(results) != len(labels):
+        raise ValueError("labeled results and labels must have the same nonzero length")
+    correct_integer = 0
+    correct_float = 0
+    for result, label in zip(results, labels):
+        indices = (result["integer_top1"], result["float_top1"], label)
+        if any(isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < 1000
+               for i in indices):
+            raise ValueError("prediction and label indices must be integers in 0..999")
+        correct_integer += result["integer_top1"] == label
+        correct_float += result["float_top1"] == label
+    return {
+        "sample_count": len(labels),
+        "integer_correct": correct_integer,
+        "float_correct": correct_float,
+        "integer_top1_accuracy": correct_integer / len(labels),
+        "float_top1_accuracy": correct_float / len(labels),
+    }
+
+
 def run_logged(command, log_path):
     print(f"+ {' '.join(map(str, command))}", flush=True)
     with log_path.open("w", encoding="utf-8") as log:
@@ -123,14 +172,19 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--evaluation-image", action="append", default=[])
     group.add_argument("--evaluation-seed", action="append", type=int, default=[])
+    group.add_argument("--evaluation-manifest", type=Path,
+                       help="JSON array of image paths and ground-truth ImageNet class indices.")
     args = parser.parse_args()
     if args.synthetic_images < 1:
         parser.error("--synthetic-images must be positive")
     try:
+        labels = None
+        if args.evaluation_manifest is not None:
+            args.evaluation_image, labels = load_labeled_manifest(args.evaluation_manifest)
         calibration, cases = evaluation_cases(
             args.image, args.synthetic_images, args.seed,
             args.evaluation_image, args.evaluation_seed)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         parser.error(str(error))
     output = args.output_dir.resolve()
     if any(char.isspace() for char in str(output)):
@@ -158,6 +212,8 @@ def main():
             raise ValueError(f"{case_dir}: classifier evaluation source differs")
         result = parse_model_result((case_dir / "model.log").read_text(encoding="utf-8"), head)
         result["evaluation_source"] = source
+        if labels is not None:
+            result["ground_truth_class"] = labels[index]
         results.append(result)
         print(f"Case {index + 1}/{len(cases)} passed: {source['source']}", flush=True)
     summary = {
@@ -169,10 +225,14 @@ def main():
         "cases": results,
         "integer_float_top1_agreement": sum(
             result["integer_top1"] == result["float_top1"] for result in results),
-        "limitations": ("One image embedded per binary; no dataset accuracy or full-model "
-                        "Wally cycles. Host preprocessing, calibration, fixture generation, "
+        "limitations": ("One image embedded per binary; no full-model Wally cycles. "
+                        "Accuracy, when labels are supplied, applies only to those images "
+                        "and depends on their labels and representativeness. "
+                        "Host preprocessing, calibration, fixture generation, "
                         "checking, argmax and printing are excluded from instruction counts."),
     }
+    if labels is not None:
+        summary["labeled_evaluation"] = labeled_statistics(results, labels)
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2), flush=True)
 

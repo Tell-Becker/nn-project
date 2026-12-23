@@ -1,5 +1,7 @@
 import unittest
 from contextlib import nullcontext
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,11 +10,12 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+from analyze_encoder_drift import dequantize_boundary, run_suffix, validate_embedding
 from block_integer import (
     gelu_table, integer_layernorm, layernorm_parameters, linear_fixture, residual_add,
 )
 from export_deit_tiny_w8a8 import (
-    capture_projection_inputs, load_evaluation_images, select_encoder_layer,
+    capture_projection_inputs, image_source, load_evaluation_images, select_encoder_layer,
 )
 from prepare_attention_baremetal import (
     attention_context, attention_scores, integer_softmax, load_fixtures,
@@ -21,6 +24,9 @@ from prepare_attention_baremetal import (
 from prepare_block_baremetal import load_chained_input
 from prepare_encoder_baremetal import load_chain
 from prepare_model_input import image_to_patches
+from prepare_model_head import (
+    classifier_preclamp, intermediate_logit_diagnostics, logit_diagnostics,
+)
 from deit_tiny_quantization import (
     fixed_point_multiplier,
     fixed_point_requantize,
@@ -31,10 +37,138 @@ from deit_tiny_quantization import (
     quantized_linear_to_float,
 )
 from prepare_query_projection_baremetal import build_fixture
-from run_full_model_evaluation import compare_calibration, evaluation_cases, parse_model_result
+from run_full_model_evaluation import (
+    compare_calibration, evaluation_cases, labeled_statistics, load_labeled_manifest,
+    parse_model_result,
+)
+from run_full_model_evaluation import main as run_evaluation
 
 
 class QuantizationTests(unittest.TestCase):
+    def test_labeled_evaluation_manifest_and_statistics(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / "example.png"
+            image.write_bytes(b"fixture")
+            manifest = root / "labels.json"
+            manifest.write_text(json.dumps([{"image": "example.png", "label": 12}]))
+            images, labels = load_labeled_manifest(manifest)
+            self.assertEqual(images, [str(image)])
+            self.assertEqual(labels, [12])
+            statistics = labeled_statistics([{"integer_top1": 12, "float_top1": 2}], labels)
+            self.assertEqual(statistics["integer_top1_accuracy"], 1.0)
+            self.assertEqual(statistics["float_top1_accuracy"], 0.0)
+            manifest.write_text(json.dumps([{"image": "example.png", "label": True}]))
+            with self.assertRaisesRegex(ValueError, "class index"):
+                load_labeled_manifest(manifest)
+            manifest.write_text(json.dumps([{"image": "missing.png", "label": 12}]))
+            with self.assertRaisesRegex(ValueError, "not found"):
+                load_labeled_manifest(manifest)
+            with self.assertRaisesRegex(ValueError, "same nonzero length"):
+                labeled_statistics([], [])
+
+    def test_labeled_batch_records_ground_truth_and_separate_accuracy(self):
+        from PIL import Image
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / "example.png"
+            Image.new("RGB", (4, 4), (30, 50, 70)).save(image)
+            manifest = root / "labels.json"
+            manifest.write_text(json.dumps([{"image": "example.png", "label": 12}]))
+            samples, _, index = load_evaluation_images([], 2, 100, evaluation_image=str(image))
+            head = {"integer_top1": 12, "float_top1": 2, "checksum": -7,
+                    "mean_absolute_logit_error": 0.1, "max_absolute_logit_error": 0.2,
+                    "evaluation_source": image_source(samples[index]),
+                    "evaluation": "separate evaluation image"}
+
+            def fake_run(command, log_path):
+                if "scripts/run_full_model_bringup.py" in command:
+                    model = Path(command[command.index("--output-dir") + 1])
+                    model.mkdir()
+                    (model / "model_head_summary.json").write_text(json.dumps(head))
+                    log_path.write_text("Full model passed: top1 12, logits checksum -7, "
+                                        "retired instructions 123\n")
+
+            output = root / "output"
+            arguments = ["evaluation", "--output-dir", str(output), "--seed", "100",
+                         "--evaluation-manifest", str(manifest)]
+            with patch("sys.argv", arguments), patch(
+                    "run_full_model_evaluation.run_logged", side_effect=fake_run):
+                with redirect_stdout(StringIO()):
+                    run_evaluation()
+            summary = json.loads((output / "summary.json").read_text())
+            self.assertEqual(summary["cases"][0]["ground_truth_class"], 12)
+            self.assertEqual(summary["labeled_evaluation"]["integer_correct"], 1)
+            self.assertEqual(summary["labeled_evaluation"]["float_correct"], 0)
+
+    def test_encoder_drift_dequantization_and_embedding_guard(self):
+        values = np.full((197, 192), 3, dtype=np.int8)
+        np.testing.assert_array_equal(dequantize_boundary(values, 0.5, 1),
+                                      np.ones((197, 192), dtype=np.float32))
+        with self.assertRaisesRegex(ValueError, "quantization"):
+            dequantize_boundary(values, 0.0, 0)
+        metadata = {"checkpoint": "m", "checkpoint_revision": "r", "sources": [],
+                    "preprocessing": {}, "evaluation_source": None, "layer_index": -1}
+        embedding = {"output": values, "output_scale": 0.5, "output_zero_point": 1,
+                     "metadata_json": json.dumps(metadata)}
+        block = {"input": values.copy(), "input_scale": 0.5, "input_zero_point": 1,
+                 "metadata_json": json.dumps({**metadata, "layer_index": 0})}
+        validate_embedding(embedding, block)
+        block["input"][0, 0] = 4
+        with self.assertRaisesRegex(ValueError, "differs"):
+            validate_embedding(embedding, block)
+
+    def test_float_suffix_starts_after_chosen_boundary(self):
+        layers = [lambda x: (x + 1,), lambda x: x * 2]
+        base = SimpleNamespace(encoder=SimpleNamespace(layer=layers), layernorm=lambda x: x)
+        model = SimpleNamespace(base_model=base, classifier=lambda x: x + 3)
+        hidden = np.array([[[1.0]]])
+        np.testing.assert_array_equal(run_suffix(model, hidden, 0), [[7.0]])
+        np.testing.assert_array_equal(run_suffix(model, hidden, 1), [[5.0]])
+        np.testing.assert_array_equal(run_suffix(model, hidden, 2), [[4.0]])
+
+    def test_logit_diagnostics_reports_prediction_reversal_and_ties(self):
+        integers = np.array([4, 5, 5, -128], dtype=np.int8)
+        floats = np.array([1.2, 1.1, 0.9, -5.0], dtype=np.float32)
+        result = logit_diagnostics(integers, floats, 0.25, 0, [4, 5, 5, -130])
+        self.assertEqual(result["integer_top1_tie_count"], 2)
+        self.assertEqual(result["integer_top1_margin"], 0)
+        self.assertAlmostEqual(result["float_top1_margin"], 0.1, places=6)
+        self.assertEqual(result["integer_logit_at_integer_top1"], 1.25)
+        self.assertEqual(result["integer_logit_at_float_top1"], 1.0)
+        self.assertEqual(result["int8_lower_boundary_count"], 1)
+        self.assertEqual(result["clipped_below_int8"], 1)
+
+    def test_intermediate_logits_measure_disagreement_and_error(self):
+        result = intermediate_logit_diagnostics([0.3, 0.9], [0.8, 0.7])
+        self.assertEqual(result["top1"], 1)
+        self.assertAlmostEqual(result["mean_absolute_logit_error"], 0.35)
+        self.assertAlmostEqual(result["max_absolute_logit_error"], 0.5)
+        with self.assertRaisesRegex(ValueError, "matching"):
+            intermediate_logit_diagnostics([1.0], [1.0, 2.0])
+
+    def test_classifier_preclamp_identifies_actual_saturation(self):
+        inputs = np.array([[127, 127]], dtype=np.int8)
+        fixture = linear_fixture(inputs, np.eye(2, dtype=np.float32), np.zeros(2),
+                                 1.0, 0, 0.25, 0)
+        raw = classifier_preclamp(inputs, fixture, 0)
+        self.assertTrue(np.all(raw > 127))
+        np.testing.assert_array_equal(fixture["expected"], [[127, 127]])
+        fixture["expected"][0, 0] = 0
+        with self.assertRaisesRegex(ValueError, "differs"):
+            classifier_preclamp(inputs, fixture, 0)
+
+    def test_logit_diagnostics_rejects_invalid_inputs(self):
+        with self.assertRaisesRegex(ValueError, "matching"):
+            logit_diagnostics(np.array([1, 2]), [1.0, 2.0], 0.1, 0, [1, 2])
+        with self.assertRaisesRegex(ValueError, "finite"):
+            logit_diagnostics(np.array([1, 2], dtype=np.int8), [1.0, np.nan], 0.1, 0, [1, 2])
+        with self.assertRaisesRegex(ValueError, "zero point"):
+            logit_diagnostics(np.array([1, 2], dtype=np.int8), [1.0, 2.0], 0.1, 128, [1, 2])
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            logit_diagnostics(np.array([1, 2], dtype=np.int8), [1.0, 2.0], 0.1, 0, [1, 3])
+
     def test_batch_evaluation_rejects_duplicate_images(self):
         sources, cases = evaluation_cases([], 2, 100, [], [102, 103])
         self.assertEqual(len(sources), 2)
@@ -63,6 +197,9 @@ class QuantizationTests(unittest.TestCase):
             parse_model_result(log.replace("checksum -7", "checksum 7"), head)
         with self.assertRaisesRegex(ValueError, "invalid classifier error"):
             parse_model_result(log, {**head, "mean_absolute_logit_error": float("nan")})
+        diagnostic = {"top1": 8, "mean_absolute_logit_error": 0.1}
+        result = parse_model_result(log, {**head, "float_head_on_integer_encoder": diagnostic})
+        self.assertEqual(result["float_head_on_integer_encoder"], diagnostic)
 
     def test_batch_calibration_rejects_changed_calibration_not_evaluation(self):
         from run_full_model_evaluation import BLOCK_CALIBRATION
