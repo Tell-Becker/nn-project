@@ -117,3 +117,5 @@ no labeled-dataset accuracy has been measured.
 Copilot also helped compare two- and four-image synthetic calibration on one
 held-out synthetic input and updated the report and presentation. This one
 unlabeled example is not evidence of a general accuracy improvement.
+
+Helped generate graphs for final report and go through report structure. 
